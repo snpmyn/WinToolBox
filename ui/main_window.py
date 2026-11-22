@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 from ui.home_page import HomePage
 from ui.network.network_page import NetworkPage
 from ui.placeholder_page import PlaceholderPage
+from ui.system.resource_monitor_page import ResourceMonitorPage
 
 
 class MainWindow(QMainWindow):
@@ -235,12 +236,7 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(NetworkPage())
 
         # 系统工具
-        self.stack.addWidget(
-            PlaceholderPage(
-                "系统工具",
-                "CPU、内存、磁盘、进程等系统信息"
-            )
-        )
+        self.stack.addWidget(ResourceMonitorPage())
 
         # 开发工具
         self.stack.addWidget(
