@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (
     QButtonGroup
 )
 
+# 开发工具页面
+from ui.development.development_page import DevelopmentPage
 from ui.home_page import HomePage
 from ui.network.network_page import NetworkPage
 from ui.placeholder_page import PlaceholderPage
@@ -239,12 +241,7 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(ResourceMonitorPage())
 
         # 开发工具
-        self.stack.addWidget(
-            PlaceholderPage(
-                "开发工具",
-                "JSON、Base64、编码转换等开发辅助工具"
-            )
-        )
+        self.stack.addWidget(DevelopmentPage())
 
         # 文件工具
         self.stack.addWidget(
