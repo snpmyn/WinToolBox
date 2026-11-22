@@ -43,7 +43,7 @@ class NetworkPage(QWidget):
         menu_names = [
             "🌐 网络与系统总览",
             "📡 Ping / TCP 端口检测",
-            "🖧 局域网设备扫描"
+            "🎯 局域网设备扫描"
         ]
 
         for index, name in enumerate(menu_names):
