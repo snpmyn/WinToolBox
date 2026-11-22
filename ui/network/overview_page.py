@@ -461,11 +461,11 @@ class OverviewPage(QWidget):
         tip_layout.addWidget(tip_title)
 
         tips = [
-            ("公网 IP", "当前网络对外访问时使用的出口 IP。"),
-            ("活跃内网 IP", "系统当前选择的网络出口地址。"),
-            ("默认网关", "本机访问其他网络时使用的下一跳地址。"),
-            ("DNS", "负责将域名解析为 IP 地址的服务器。"),
-            ("DHCP", "用于自动分配 IP 等网络参数。")
+            ("公网 IP", "当前网络对外访问时使用的出口 IP"),
+            ("活跃内网 IP", "系统当前选择的网络出口地址"),
+            ("默认网关", "本机访问其他网络时使用的下一跳地址"),
+            ("DNS", "负责将域名解析为 IP 地址的服务器"),
+            ("DHCP", "用于自动分配 IP 等网络参数")
         ]
 
         for name, description in tips:
@@ -482,24 +482,40 @@ class OverviewPage(QWidget):
                 background: transparent;
             """)
 
-            # 说明文字
-            text_label = QLabel(
-                f'<span style="color:#273449; font-weight:600;">{name}</span>'
-                f'<br>'
-                f'<span style="color:#8992a2;">{description}</span>'
-            )
+            # 说明文字：上下两段文本之间添加边距
+            text_box = QWidget()
+            text_box_layout = QVBoxLayout(text_box)
+            text_box_layout.setContentsMargins(0, 0, 0, 0)
+            text_box_layout.setSpacing(6)
 
-            text_label.setWordWrap(True)
-            text_label.setStyleSheet("""
+            name_label = QLabel(name)
+            name_label.setWordWrap(True)
+            name_label.setStyleSheet("""
                 QLabel {
+                    color: #273449;
+                    font-size: 12px;
+                    font-weight: 600;
+                    border: none;
+                    background: transparent;
+                }
+            """)
+
+            desc_label = QLabel(description)
+            desc_label.setWordWrap(True)
+            desc_label.setStyleSheet("""
+                QLabel {
+                    color: #8992a2;
                     font-size: 12px;
                     border: none;
                     background: transparent;
                 }
             """)
 
-            item_layout.addWidget(dot, 0, Qt.AlignmentFlag.AlignTop)
-            item_layout.addWidget(text_label, 1)
+            text_box_layout.addWidget(name_label)
+            text_box_layout.addWidget(desc_label)
+
+            item_layout.addWidget(dot, 0, Qt.AlignmentFlag.AlignCenter)
+            item_layout.addWidget(text_box, 1)
 
             tip_layout.addLayout(item_layout)
 

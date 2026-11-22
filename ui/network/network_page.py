@@ -42,7 +42,7 @@ class NetworkPage(QWidget):
 
         menu_names = [
             "🌐 网络与系统总览",
-            "📡 Ping / 端口检测",
+            "📡 Ping / TCP 端口检测",
             "🖧 局域网设备扫描"
         ]
 
