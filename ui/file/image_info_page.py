@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
     QHBoxLayout,
+    QGridLayout,
     QFrame,
     QLabel,
     QPushButton,
@@ -45,6 +46,39 @@ def create_info_label(text):
     return label
 
 
+def create_info_item(name, value):
+    item_widget = QWidget()
+
+    item_layout = QVBoxLayout(item_widget)
+    item_layout.setContentsMargins(0, 2, 0, 5)
+    item_layout.setSpacing(4)
+
+    name_label = QLabel(name)
+    name_label.setStyleSheet("""
+        font-size: 11px;
+        color: #94a3b8;
+        background: transparent;
+        border: none;
+    """)
+
+    value_label = QLabel(str(value))
+    value_label.setWordWrap(True)
+    value_label.setTextInteractionFlags(
+        Qt.TextInteractionFlag.TextSelectableByMouse
+    )
+    value_label.setStyleSheet("""
+        font-size: 12px;
+        color: #475569;
+        background: transparent;
+        border: none;
+    """)
+
+    item_layout.addWidget(name_label)
+    item_layout.addWidget(value_label)
+
+    return item_widget
+
+
 class ImageInfoPage(QWidget):
 
     def __init__(self):
@@ -60,6 +94,13 @@ class ImageInfoPage(QWidget):
         self.file_name_label = None
         self.file_path_label = None
         self.info_layout = None
+
+        # 复制成功状态定时器
+        self.copy_reset_timer = QTimer(self)
+        self.copy_reset_timer.setSingleShot(True)
+        self.copy_reset_timer.timeout.connect(
+            self.reset_copy_button
+        )
 
         self.setStyleSheet("""
             QWidget {
@@ -318,7 +359,7 @@ class ImageInfoPage(QWidget):
         self.info_content = QWidget()
         self.info_layout = QVBoxLayout(self.info_content)
         self.info_layout.setContentsMargins(0, 0, 4, 0)
-        self.info_layout.setSpacing(12)
+        self.info_layout.setSpacing(14)
 
         self.info_scroll.setWidget(self.info_content)
 
@@ -597,57 +638,88 @@ class ImageInfoPage(QWidget):
 
             self.add_section("其他信息", other_data)
 
-    # 添加信息分组
+    # 添加信息分组（三列布局）
     def add_section(self, title, items):
 
-        section = QFrame()
-        section.setStyleSheet("""
-            QFrame {
-                background-color: #ffffff;
-                border: 1px solid #edf1f5;
-                border-radius: 7px;
-            }
-        """)
+        section = QWidget()
 
         section_layout = QVBoxLayout(section)
-        section_layout.setContentsMargins(12, 10, 12, 10)
-        section_layout.setSpacing(9)
+        section_layout.setContentsMargins(0, 0, 0, 0)
+        section_layout.setSpacing(10)
 
+        # 分组标题
         title_label = QLabel(title)
         title_label.setStyleSheet("""
             font-size: 13px;
             font-weight: bold;
             color: #334155;
+            background: transparent;
             border: none;
         """)
 
         section_layout.addWidget(title_label)
 
+        # 分组分割线
+        divider = QFrame()
+        divider.setFrameShape(QFrame.Shape.HLine)
+        divider.setFixedHeight(1)
+        divider.setStyleSheet("""
+            background-color: #edf1f5;
+            border: none;
+        """)
+
+        section_layout.addWidget(divider)
+
+        # 三列信息布局
+        grid_layout = QGridLayout()
+        grid_layout.setContentsMargins(0, 2, 0, 0)
+        grid_layout.setHorizontalSpacing(24)
+        grid_layout.setVerticalSpacing(12)
+
+        for column_index in range(3):
+            grid_layout.setColumnStretch(column_index, 1)
+
+        row_index = 0
+        column_index = 0
+
         for name, value in items:
-            row = QHBoxLayout()
-            row.setSpacing(12)
 
-            name_label = QLabel(name)
-            name_label.setFixedWidth(105)
-            name_label.setStyleSheet("""
-                font-size: 12px;
-                color: #94a3b8;
-            """)
+            item_widget = create_info_item(name, value)
 
-            value_label = QLabel(str(value))
-            value_label.setWordWrap(True)
-            value_label.setTextInteractionFlags(
-                Qt.TextInteractionFlag.TextSelectableByMouse
+            # 文件路径独占一整行
+            if name == "文件路径":
+
+                # 如果当前行已经有信息项，先换到下一行
+                if column_index != 0:
+                    row_index += 1
+
+                grid_layout.addWidget(
+                    item_widget,
+                    row_index,
+                    0,
+                    1,
+                    3
+                )
+
+                row_index += 1
+                column_index = 0
+
+                continue
+
+            grid_layout.addWidget(
+                item_widget,
+                row_index,
+                column_index
             )
-            value_label.setStyleSheet("""
-                font-size: 12px;
-                color: #475569;
-            """)
 
-            row.addWidget(name_label)
-            row.addWidget(value_label, 1)
+            column_index += 1
 
-            section_layout.addLayout(row)
+            # 当前行放满三项，换到下一行
+            if column_index >= 3:
+                column_index = 0
+                row_index += 1
+
+        section_layout.addLayout(grid_layout)
 
         self.info_layout.addWidget(section)
 
@@ -700,13 +772,69 @@ class ImageInfoPage(QWidget):
 
         QApplication.clipboard().setText(self.image_path)
 
+        # 修改按钮文字
         self.copy_path_button.setText("复制成功")
 
-        QTimer.singleShot(
-            1500,
-            lambda: self.copy_path_button.setText("复制路径")
-            if self.copy_path_button else None
-        )
+        # 修改为绿色成功状态
+        self.copy_path_button.setStyleSheet("""
+            QPushButton {
+                background-color: #16a34a;
+                color: white;
+                border: 1px solid #16a34a;
+                border-radius: 6px;
+                padding: 8px 22px;
+                font-size: 12px;
+                font-weight: bold;
+                text-align: center;
+            }
+
+            QPushButton:hover {
+                background-color: #15803d;
+                border-color: #15803d;
+            }
+
+            QPushButton:disabled {
+                background-color: #86efac;
+                border-color: #86efac;
+                color: white;
+            }
+        """)
+
+        # 重新启动定时器，1.5 秒后恢复
+        self.copy_reset_timer.start(1500)
+
+    # 恢复复制按钮
+    def reset_copy_button(self):
+
+        if not self.copy_path_button:
+            return
+
+        self.copy_path_button.setText("复制路径")
+
+        # 恢复原来的蓝色样式
+        self.copy_path_button.setStyleSheet("""
+            QPushButton {
+                background-color: #2563eb;
+                color: white;
+                border: 1px solid #2563eb;
+                border-radius: 6px;
+                padding: 8px 22px;
+                font-size: 12px;
+                font-weight: bold;
+                text-align: center;
+            }
+
+            QPushButton:hover {
+                background-color: #1d4ed8;
+                border-color: #1d4ed8;
+            }
+
+            QPushButton:disabled {
+                background-color: #93c5fd;
+                border-color: #93c5fd;
+                color: white;
+            }
+        """)
 
     # 格式化文件大小
     @staticmethod
