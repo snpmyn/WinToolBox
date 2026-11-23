@@ -1,4 +1,5 @@
 import os
+from datetime import datetime
 
 from PIL import Image
 from PySide6.QtCore import Qt, QThread, Signal, QUrl, QPointF
@@ -158,7 +159,10 @@ class ArrowSpinBox(QSpinBox):
 
 class ImageCompressWorker(QThread):
     progress_changed = Signal(int)
-    image_finished = Signal(int, str, str)
+
+    # 压缩后的文件名
+    image_finished = Signal(int, str, str, str)
+
     compression_finished = Signal(int, int)
 
     def __init__(
@@ -179,6 +183,9 @@ class ImageCompressWorker(QThread):
         self.max_width = max_width
         self.max_height = max_height
 
+        # 同一批次使用统一的日期时间
+        self.timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+
     def run(self):
         success_count = 0
         failed_count = 0
@@ -190,17 +197,18 @@ class ImageCompressWorker(QThread):
 
             for index, image_path in enumerate(self.images):
                 try:
-                    output_path = self.compress_image(
-                        image_path,
-                        index
-                    )
+                    output_path = self.compress_image(image_path)
 
                     output_size = os.path.getsize(output_path)
+
+                    # 将实际输出文件名一起传回主线程
+                    output_filename = os.path.basename(output_path)
 
                     self.image_finished.emit(
                         index,
                         "压缩完成",
-                        self.format_bytes(output_size)
+                        self.format_bytes(output_size),
+                        output_filename
                     )
 
                     success_count += 1
@@ -209,7 +217,8 @@ class ImageCompressWorker(QThread):
                     self.image_finished.emit(
                         index,
                         f"压缩失败：{e}",
-                        "--"
+                        "--",
+                        ""
                     )
                     failed_count += 1
 
@@ -227,7 +236,7 @@ class ImageCompressWorker(QThread):
             failed_count
         )
 
-    def compress_image(self, image_path, index):
+    def compress_image(self, image_path):
 
         with Image.open(image_path) as original:
             image = original.copy()
@@ -269,13 +278,21 @@ class ImageCompressWorker(QThread):
                 Image.Resampling.LANCZOS
             )
 
-            filename = os.path.splitext(
+            # 获取源文件名，不包含扩展名。
+            source_filename = os.path.splitext(
                 os.path.basename(image_path)
             )[0]
 
+            # 源文件名 + 日期时间 + 扩展名
+            output_filename = (
+                f"{source_filename}_"
+                f"{self.timestamp}"
+                f"{extension}"
+            )
+
             output_path = os.path.join(
                 self.output_dir,
-                f"{filename}_compressed_{index + 1}{extension}"
+                output_filename
             )
 
             if output_format == "JPEG":
@@ -1148,6 +1165,11 @@ class ImageCompressPage(QWidget):
             return
 
         for row in range(self.image_table.rowCount()):
+            self.set_table_item(
+                row,
+                0,
+                os.path.basename(self.image_paths[row])
+            )
             self.set_table_item(row, 3, "等待压缩")
             self.set_table_item(row, 4, "--")
 
@@ -1188,10 +1210,24 @@ class ImageCompressPage(QWidget):
         self.progress_label.setText(f"{value}%")
 
     # 更新单张图片状态
-    def update_image_status(self, row, status, output_size):
+    def update_image_status(
+            self,
+            row,
+            status,
+            output_size,
+            output_filename
+    ):
 
         if row >= self.image_table.rowCount():
             return
+
+        # 压缩成功后，第一列显示实际生成的文件名
+        if output_filename:
+            self.set_table_item(
+                row,
+                0,
+                output_filename
+            )
 
         self.set_table_item(row, 3, status)
         self.set_table_item(row, 4, output_size)
