@@ -35,9 +35,6 @@ class JsonToolPage(QWidget):
         self.json_tree = None
         self._tree_node_data = {}
 
-        # JSON 容器节点摘要颜色
-        self.summary_color = QColor("#10b981")
-
         self.setAutoFillBackground(False)
 
         self.setStyleSheet("""
@@ -297,7 +294,7 @@ class JsonToolPage(QWidget):
 
         # 状态提示
         self.msg_label = QLabel(
-            "提示：输入或粘贴 JSON，右侧节点树支持逐级展开和折叠"
+            "提示：输入或粘贴 JSON，右侧节点树支持逐级展开和折叠。"
         )
 
         self.msg_label.setAutoFillBackground(False)
@@ -530,15 +527,16 @@ class JsonToolPage(QWidget):
 
         if isinstance(value, dict):
 
+            # 对象节点使用文字描述
             # noinspection DuplicatedCode
-            summary = f"{{...}} {len(value)} 个键"
+            summary = f"对象 🟠 {len(value)} 个键"
 
             item = QTreeWidgetItem(
                 [label, summary]
             )
 
             # 对象摘要整段显示为绿色
-            item.setForeground(1, self.summary_color)
+            item.setForeground(1, QColor("#f59e0b"))
 
             if parent is None:
                 self.json_tree.addTopLevelItem(item)
@@ -566,15 +564,16 @@ class JsonToolPage(QWidget):
 
         elif isinstance(value, list):
 
+            # 数组节点使用文字描述
             # noinspection DuplicatedCode
-            summary = f"[...] {len(value)} 项"
+            summary = f"数组 🔵 {len(value)} 项"
 
             item = QTreeWidgetItem(
                 [label, summary]
             )
 
             # 数组摘要整段显示为绿色
-            item.setForeground(1, self.summary_color)
+            item.setForeground(1, QColor("#3b82f6"))
 
             if parent is None:
                 self.json_tree.addTopLevelItem(item)
