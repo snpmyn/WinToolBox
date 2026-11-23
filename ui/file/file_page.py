@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from ui.file.image_compress_page import ImageCompressPage
+from ui.file.image_info_page import ImageInfoPage
 
 
 class FilePage(QWidget):
@@ -79,6 +80,7 @@ class FilePage(QWidget):
         # 工具页面
         self.tools = [
             ("🖼️", "图片压缩", ImageCompressPage()),
+            ("🔍", "图片信息", ImageInfoPage()),
         ]
 
         self.stack = QStackedWidget()
