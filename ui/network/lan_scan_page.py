@@ -4,10 +4,18 @@ import re
 import socket
 import subprocess
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import psutil
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import (
+    Qt,
+    QThread,
+    Signal,
+    QTimer,
+    QPropertyAnimation,
+    QEasingCurve
+)
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
@@ -68,6 +76,28 @@ def get_network_interfaces():
             })
 
     return interfaces
+
+
+# 网卡刷新工作线程
+class InterfaceRefreshWorker(QThread):
+    refresh_finished = Signal(list, str)
+
+    def run(self):
+
+        try:
+            interfaces = get_network_interfaces()
+
+            self.refresh_finished.emit(
+                interfaces,
+                ""
+            )
+
+        except Exception as e:
+
+            self.refresh_finished.emit(
+                [],
+                str(e)
+            )
 
 
 # 扫描工作线程
@@ -267,9 +297,14 @@ class LanScanWorker(QThread):
 
 
 class LanScanPage(QWidget):
+    # 网卡刷新动画时长
+    REFRESH_MIN_DURATION = 700
 
     def __init__(self):
         super().__init__()
+
+        self.refresh_progress_bar = None
+        self.refresh_animation = None
 
         self.device_table = None
         self.network_info_label = None
@@ -282,9 +317,18 @@ class LanScanPage(QWidget):
         self.scan_button = None
         self.clear_button = None
         self.interface_combo = None
+        self.refresh_interface_button = None
+        self.refresh_status_label = None
+
         self.worker = None
+        self.interface_worker = None
 
         self.interfaces = []
+
+        # 网卡刷新相关状态
+        self.refresh_start_time = 0
+        self.pending_interfaces = []
+        self.pending_refresh_error = ""
 
         self.setStyleSheet("""
             QWidget {
@@ -379,13 +423,18 @@ class LanScanPage(QWidget):
             }
         """)
 
-        refresh_interface_button = QPushButton("刷新网卡")
-        refresh_interface_button.setCursor(
+        # 网卡切换信号只连接一次
+        self.interface_combo.currentIndexChanged.connect(
+            self.update_network_info
+        )
+
+        self.refresh_interface_button = QPushButton("刷新网卡")
+        self.refresh_interface_button.setCursor(
             Qt.CursorShape.PointingHandCursor
         )
-        refresh_interface_button.setFixedSize(85, 36)
+        self.refresh_interface_button.setFixedSize(85, 36)
 
-        refresh_interface_button.setStyleSheet("""
+        self.refresh_interface_button.setStyleSheet("""
             QPushButton {
                 background-color: white;
                 border: 1px solid #e2e8f0;
@@ -398,16 +447,21 @@ class LanScanPage(QWidget):
                 background-color: #f1f5f9;
                 color: #2563eb;
             }
+
+            QPushButton:disabled {
+                color: #94a3b8;
+                background-color: #f8fafc;
+            }
         """)
 
-        refresh_interface_button.clicked.connect(
+        self.refresh_interface_button.clicked.connect(
             self.load_interfaces
         )
 
         setting_layout.addWidget(interface_label, 0, 0)
         setting_layout.addWidget(self.interface_combo, 0, 1)
         setting_layout.addWidget(
-            refresh_interface_button, 0, 2
+            self.refresh_interface_button, 0, 2
         )
 
         network_layout.addLayout(setting_layout)
@@ -420,6 +474,61 @@ class LanScanPage(QWidget):
         """)
 
         network_layout.addWidget(self.network_info_label)
+
+        # 网卡刷新状态
+        refresh_status_layout = QHBoxLayout()
+        refresh_status_layout.setSpacing(8)
+
+        self.refresh_status_label = QLabel("网卡信息会自动加载")
+        self.refresh_status_label.setStyleSheet("""
+            font-size: 11px;
+            color: #94a3b8;
+        """)
+
+        self.refresh_progress_bar = QProgressBar()
+        self.refresh_progress_bar.setRange(0, 100)
+        self.refresh_progress_bar.setValue(0)
+        self.refresh_progress_bar.setTextVisible(False)
+        self.refresh_progress_bar.setFixedSize(100, 5)
+
+        self.refresh_progress_bar.setStyleSheet("""
+            QProgressBar {
+                background-color: #edf1f5;
+                border: none;
+                border-radius: 2px;
+            }
+
+            QProgressBar::chunk {
+                background-color: #3b82f6;
+                border-radius: 2px;
+            }
+        """)
+
+        self.refresh_progress_bar.hide()
+
+        # 固定长度、单次填充动画
+        self.refresh_animation = QPropertyAnimation(
+            self.refresh_progress_bar,
+            b"value",
+            self
+        )
+
+        self.refresh_animation.setDuration(
+            self.REFRESH_MIN_DURATION
+        )
+
+        self.refresh_animation.setStartValue(0)
+        self.refresh_animation.setEndValue(100)
+
+        self.refresh_animation.setEasingCurve(
+            QEasingCurve.Type.OutCubic
+        )
+
+        refresh_status_layout.addWidget(self.refresh_status_label)
+        refresh_status_layout.addWidget(self.refresh_progress_bar)
+        refresh_status_layout.addStretch()
+
+        network_layout.addLayout(refresh_status_layout)
 
         # 扫描按钮
         button_layout = QHBoxLayout()
@@ -703,12 +812,14 @@ class LanScanPage(QWidget):
         layout.setSpacing(4)
 
         title_label = QLabel(title)
+        title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title_label.setStyleSheet("""
             color: #94a3b8;
             font-size: 11px;
         """)
 
         value_label = QLabel(value)
+        value_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         value_label.setStyleSheet("""
             color: #263445;
             font-size: 20px;
@@ -722,30 +833,167 @@ class LanScanPage(QWidget):
 
         return container
 
-    # 加载网卡
+    # 加载网卡：后台线程执行
     def load_interfaces(self):
 
-        self.interfaces = get_network_interfaces()
+        # 防止重复启动刷新线程
+        if self.interface_worker and self.interface_worker.isRunning():
+            return
+
+        # 记录刷新开始时间
+        self.refresh_start_time = time.monotonic()
+
+        # 清空上一次暂存结果
+        self.pending_interfaces = []
+        self.pending_refresh_error = ""
+
+        # 禁用操作按钮
+        self.refresh_interface_button.setEnabled(False)
+        self.interface_combo.setEnabled(False)
+
+        # 修改按钮文字
+        self.refresh_interface_button.setText("刷新中...")
+
+        # 显示刷新状态
+        self.refresh_status_label.setText("正在刷新网卡...")
+        self.refresh_status_label.setStyleSheet("""
+            font-size: 11px;
+            color: #2563eb;
+        """)
+
+        # 启动单次进度动画
+        self.refresh_animation.stop()
+        self.refresh_progress_bar.setValue(0)
+        self.refresh_progress_bar.show()
+        self.refresh_animation.start()
+
+        # 创建刷新线程
+        self.interface_worker = InterfaceRefreshWorker()
+
+        self.interface_worker.refresh_finished.connect(
+            self.on_interfaces_refreshed
+        )
+
+        self.interface_worker.finished.connect(
+            self.on_interface_worker_finished
+        )
+
+        self.interface_worker.finished.connect(
+            self.interface_worker.deleteLater
+        )
+
+        self.interface_worker.start()
+
+    # 暂存网卡刷新结果
+    def on_interfaces_refreshed(self, interfaces, error):
+
+        self.pending_interfaces = interfaces
+        self.pending_refresh_error = error
+
+    # 网卡刷新线程结束
+    def on_interface_worker_finished(self):
+
+        # 计算已经消耗的时间
+        elapsed = (
+                          time.monotonic() - self.refresh_start_time
+                  ) * 1000
+
+        # 保证进度动画至少运行指定时间
+        remaining = max(
+            0,
+            int(self.REFRESH_MIN_DURATION - elapsed)
+        )
+
+        self.interface_worker = None
+
+        # 延迟完成刷新
+        QTimer.singleShot(
+            remaining,
+            self.finish_interface_refresh
+        )
+
+    # 刷新完成，更新界面
+    def finish_interface_refresh(self):
+
+        self.interfaces = self.pending_interfaces
 
         self.interface_combo.clear()
 
-        for interface in self.interfaces:
-            text = (
-                f"{interface['name']}  "
-                f"({interface['ip']})"
-            )
+        error = self.pending_refresh_error
 
-            self.interface_combo.addItem(text, interface)
+        if error:
 
-        if self.interfaces:
-            self.update_network_info()
-            self.interface_combo.currentIndexChanged.connect(
-                self.update_network_info
-            )
-        else:
             self.network_info_label.setText(
-                "没有发现可用的 IPv4 网络适配器"
+                "网卡信息获取失败"
             )
+
+            self.refresh_status_label.setText(
+                f"刷新失败：{error}"
+            )
+
+            self.refresh_status_label.setStyleSheet("""
+                font-size: 11px;
+                color: #ef4444;
+            """)
+
+        else:
+
+            for interface in self.interfaces:
+                text = (
+                    f"{interface['name']}  "
+                    f"({interface['ip']})"
+                )
+
+                self.interface_combo.addItem(
+                    text,
+                    interface
+                )
+
+            if self.interfaces:
+
+                self.interface_combo.setCurrentIndex(0)
+
+                self.update_network_info()
+
+                self.refresh_status_label.setText(
+                    f"刷新完成，共发现 {len(self.interfaces)} 个可用网卡"
+                )
+
+                self.refresh_status_label.setStyleSheet("""
+                    font-size: 11px;
+                    color: #16a34a;
+                """)
+
+            else:
+
+                self.network_info_label.setText(
+                    "没有发现可用的 IPv4 网络适配器"
+                )
+
+                self.refresh_status_label.setText(
+                    "刷新完成，没有发现可用网卡"
+                )
+
+                self.refresh_status_label.setStyleSheet("""
+                    font-size: 11px;
+                    color: #d97706;
+                """)
+
+        # 停止动画
+        self.refresh_animation.stop()
+
+        # 隐藏进度条
+        self.refresh_progress_bar.hide()
+
+        # 恢复操作按钮
+        self.refresh_interface_button.setEnabled(True)
+        self.refresh_interface_button.setText("刷新网卡")
+
+        self.interface_combo.setEnabled(True)
+
+        # 清空暂存数据
+        self.pending_interfaces = []
+        self.pending_refresh_error = ""
 
     # 更新网络信息
     def update_network_info(self):
@@ -923,6 +1171,13 @@ class LanScanPage(QWidget):
 
     # 页面销毁时停止线程
     def closeEvent(self, event):
+
+        if self.refresh_animation:
+            self.refresh_animation.stop()
+
+        if self.interface_worker and self.interface_worker.isRunning():
+            self.interface_worker.quit()
+            self.interface_worker.wait()
 
         if self.worker and self.worker.isRunning():
             self.worker.stop()
