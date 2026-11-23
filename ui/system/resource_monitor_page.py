@@ -2,6 +2,7 @@ import psutil
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
+    QApplication,
     QWidget,
     QVBoxLayout,
     QHBoxLayout,
@@ -49,6 +50,8 @@ class ResourceMonitorPage(QWidget):
         super().__init__()
 
         self.refresh_button = None
+        self.refresh_status_label = None
+
         self.setStyleSheet("""
             QWidget {
                 background-color: transparent;
@@ -129,6 +132,22 @@ class ResourceMonitorPage(QWidget):
         header_layout.addLayout(title_layout)
         header_layout.addStretch()
 
+        # 刷新状态提示
+        self.refresh_status_label = QLabel("")
+        self.refresh_status_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight |
+            Qt.AlignmentFlag.AlignVCenter
+        )
+        self.refresh_status_label.setMinimumWidth(130)
+        self.refresh_status_label.setStyleSheet("""
+            font-size: 12px;
+            color: #2563eb;
+            background: transparent;
+            border: none;
+        """)
+
+        header_layout.addWidget(self.refresh_status_label)
+
         # 刷新按钮
         self.refresh_button = QPushButton("♻️ 刷新")
         self.refresh_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -152,6 +171,12 @@ class ResourceMonitorPage(QWidget):
 
             QPushButton:pressed {
                 background-color: #e2e8f0;
+            }
+
+            QPushButton:disabled {
+                background-color: #f8fafc;
+                color: #94a3b8;
+                border: 1px solid #e2e8f0;
             }
         """)
 
@@ -281,17 +306,65 @@ class ResourceMonitorPage(QWidget):
         scroll_area.setWidget(content)
         main_layout.addWidget(scroll_area, 1)
 
+    # 设置刷新状态
+    def set_refresh_status(self, text, color):
+
+        self.refresh_status_label.setText(text)
+
+        self.refresh_status_label.setStyleSheet(f"""
+            font-size: 12px;
+            color: {color};
+            background: transparent;
+            border: none;
+        """)
+
     # 手动刷新
     def manual_refresh(self):
+
+        if not self.refresh_button.isEnabled():
+            return
 
         self.refresh_button.setEnabled(False)
         self.refresh_button.setText("刷新中...")
 
+        # 显示刷新中提示
+        self.set_refresh_status(
+            "正在刷新...",
+            "#2563eb"
+        )
+
+        # 让 Qt 立即处理界面更新，确保提示及时显示
+        QApplication.processEvents()
+
         try:
             self.refresh_data()
+
+            # 刷新完成
+            self.set_refresh_status(
+                "🟢 刷新完成",
+                "#10b981"
+            )
+
+        except Exception as e:
+
+            # 刷新失败
+            self.set_refresh_status(
+                "🔴 刷新失败",
+                "#ef4444"
+            )
+
+            print(f"资源刷新失败：{e}")
+
         finally:
+
             self.refresh_button.setEnabled(True)
             self.refresh_button.setText("♻️ 刷新")
+
+            # 1.5 秒后清除状态提示
+            QTimer.singleShot(
+                1500,
+                lambda: self.refresh_status_label.setText("")
+            )
 
     # 根据使用率获取状态颜色
     @staticmethod
