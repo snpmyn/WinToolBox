@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QFrame
 )
 
+from ui.development.android_build_page import AndroidBuildPage
 from ui.development.base64_tool_page import Base64ToolPage
 from ui.development.hash_tool_page import HashToolPage
 from ui.development.json_tool_page import JsonToolPage
@@ -25,6 +26,7 @@ class DevelopmentPage(QWidget):
         self.tools = None
         self.stack = None
         self.sidebar = None
+
         self.setStyleSheet("""
             QWidget {
                 background-color: transparent;
@@ -71,6 +73,7 @@ class DevelopmentPage(QWidget):
         # 左侧工具导航
         self.sidebar = QFrame()
         self.sidebar.setFixedWidth(190)
+
         self.sidebar.setStyleSheet("""
             QFrame {
                 background-color: white;
@@ -93,6 +96,7 @@ class DevelopmentPage(QWidget):
             ("🔄", "URL 编码", UrlToolPage()),
             ("📝", "XML 工具", XmlToolPage()),
             ("🧩", "正则表达式", RegexToolPage()),
+            ("🤖", "Android 编译", AndroidBuildPage()),
         ]
 
         for index, (icon, name, page) in enumerate(self.tools):
