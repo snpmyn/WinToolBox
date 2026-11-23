@@ -178,37 +178,8 @@ class ImageInfoPage(QWidget):
         title_layout = QVBoxLayout()
         title_layout.setSpacing(5)
 
-        title_label = QLabel("图片信息")
-        title_label.setStyleSheet("""
-            font-size: 23px;
-            font-weight: bold;
-            color: #1e293b;
-        """)
-
-        title_layout.addWidget(title_label)
-
         header_layout.addLayout(title_layout)
         header_layout.addStretch()
-
-        self.choose_button = QPushButton("＋ 选择图片")
-        self.choose_button.setStyleSheet("""
-            QPushButton {
-                background-color: #f59e0b;
-                color: white;
-                border: 1px solid #f59e0b;
-                border-radius: 6px;
-                padding: 7px 13px;
-                font-size: 12px;
-            }
-
-            QPushButton:hover {
-                background-color: #d97706;
-                border-color: #d97706;
-            }
-        """)
-        self.choose_button.clicked.connect(self.choose_image)
-
-        header_layout.addWidget(self.choose_button)
 
         main_layout.addLayout(header_layout)
 
@@ -237,7 +208,7 @@ class ImageInfoPage(QWidget):
         self.preview_label.setAlignment(
             Qt.AlignmentFlag.AlignCenter
         )
-        self.preview_label.setMinimumHeight(280)
+        self.preview_label.setMinimumHeight(220)
         self.preview_label.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Expanding
@@ -276,6 +247,7 @@ class ImageInfoPage(QWidget):
 
         # 打开原图按钮
         self.open_button = QPushButton("打开原图")
+        self.open_button.setMinimumHeight(42)
         self.open_button.setStyleSheet("""
             QPushButton {
                 background-color: #2563eb;
@@ -304,6 +276,7 @@ class ImageInfoPage(QWidget):
 
         # 复制路径按钮
         self.copy_path_button = QPushButton("复制路径")
+        self.copy_path_button.setMinimumHeight(42)
         self.copy_path_button.setStyleSheet("""
             QPushButton {
                 background-color: #2563eb;
@@ -334,6 +307,42 @@ class ImageInfoPage(QWidget):
         path_button_layout.addWidget(self.copy_path_button)
 
         preview_layout.addLayout(path_button_layout)
+
+        # 选择图片按钮
+        self.choose_button = QPushButton("＋ 选择图片")
+        self.choose_button.setMinimumHeight(46)
+        self.choose_button.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed
+        )
+        self.choose_button.setStyleSheet("""
+            QPushButton {
+                background-color: #f59e0b;
+                color: white;
+                border: 1px solid #f59e0b;
+                border-radius: 6px;
+                padding: 8px 22px;
+                font-size: 13px;
+                font-weight: bold;
+                text-align: center;
+            }
+
+            QPushButton:hover {
+                background-color: #d97706;
+                border-color: #d97706;
+            }
+        """)
+        self.choose_button.clicked.connect(self.choose_image)
+
+        # 按钮文字居中，按钮横向铺满
+        self.choose_button.setLayoutDirection(
+            Qt.LayoutDirection.LeftToRight
+        )
+        self.choose_button.setFocusPolicy(
+            Qt.FocusPolicy.NoFocus
+        )
+
+        preview_layout.addWidget(self.choose_button)
 
         content_layout.addWidget(preview_card)
 
@@ -689,7 +698,6 @@ class ImageInfoPage(QWidget):
             # 文件路径独占一整行
             if name == "文件路径":
 
-                # 如果当前行已经有信息项，先换到下一行
                 if column_index != 0:
                     row_index += 1
 

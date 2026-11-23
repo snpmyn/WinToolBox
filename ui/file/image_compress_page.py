@@ -543,14 +543,6 @@ class ImageCompressPage(QWidget):
         title_layout = QVBoxLayout()
         title_layout.setSpacing(5)
 
-        title_label = QLabel("图片压缩")
-        title_label.setStyleSheet("""
-            font-size: 23px;
-            font-weight: bold;
-            color: #1e293b;
-        """)
-
-        title_layout.addWidget(title_label)
         header_layout.addLayout(title_layout)
         header_layout.addStretch()
 
