@@ -12,6 +12,8 @@ from PySide6.QtWidgets import (
 
 # 开发工具页面
 from ui.development.development_page import DevelopmentPage
+# 文件工具页面
+from ui.file.file_page import FilePage
 from ui.home_page import HomePage
 from ui.network.network_page import NetworkPage
 from ui.placeholder_page import PlaceholderPage
@@ -247,12 +249,7 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(DevelopmentPage())
 
         # 文件工具
-        self.stack.addWidget(
-            PlaceholderPage(
-                "文件工具",
-                "图片压缩、文件处理等实用工具"
-            )
-        )
+        self.stack.addWidget(FilePage())
 
         # 日常工具
         self.stack.addWidget(
