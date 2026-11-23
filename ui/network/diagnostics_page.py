@@ -445,20 +445,26 @@ class DiagnosticsPage(QWidget):
 
     @staticmethod
     def _create_config_card() -> tuple[
-        QFrame, QVBoxLayout, QHBoxLayout
+        QFrame, QVBoxLayout, QHBoxLayout, QHBoxLayout
     ]:
         config_card = create_card()
 
         config_layout = QVBoxLayout(config_card)
         config_layout.setContentsMargins(20, 18, 20, 18)
         config_layout.setSpacing(14)
-        config_layout.addWidget(create_section_title("检测配置"))
+
+        # 检测配置标题行
+        title_layout = QHBoxLayout()
+        title_layout.addWidget(create_section_title("检测配置"))
+        title_layout.addStretch()
+
+        config_layout.addLayout(title_layout)
 
         input_layout = QHBoxLayout()
         input_layout.setSpacing(10)
         config_layout.addLayout(input_layout)
 
-        return config_card, config_layout, input_layout
+        return config_card, config_layout, title_layout, input_layout
 
     @staticmethod
     def _configure_host_input(
@@ -529,7 +535,7 @@ class DiagnosticsPage(QWidget):
     def init_ping_page(self) -> None:
         layout = create_page_layout(self.ping_page)
 
-        config_card, config_layout, input_layout = (
+        config_card, config_layout, title_layout, input_layout = (
             self._create_config_card()
         )
 
@@ -549,18 +555,9 @@ class DiagnosticsPage(QWidget):
             "发送 Ping 探测包次数（1~999 次），单次等待约 1 秒"
         )
 
-        input_layout.addWidget(self.ping_host, 1)
-        input_layout.addWidget(self.ping_count)
-
-        self._bind_action_buttons(
-            input_layout,
-            self.ping_start,
-            self.ping_stop,
-            self.start_ping,
-        )
-
+        # 将原有提示放到检测配置标题行的最右侧
         ping_tip = QLabel(
-            "右侧次数：发送探测包次数（1 ~ 999 次）"
+            "右侧次数：发送探测包次数 1 ~ 999 次"
         )
         ping_tip.setStyleSheet("""
             QLabel {
@@ -571,7 +568,18 @@ class DiagnosticsPage(QWidget):
             }
         """)
 
-        config_layout.addWidget(ping_tip)
+        title_layout.addWidget(ping_tip)
+
+        input_layout.addWidget(self.ping_host, 1)
+        input_layout.addWidget(self.ping_count)
+
+        self._bind_action_buttons(
+            input_layout,
+            self.ping_start,
+            self.ping_stop,
+            self.start_ping,
+        )
+
         layout.addWidget(config_card)
 
         ping_cards = [
@@ -609,7 +617,7 @@ class DiagnosticsPage(QWidget):
     def init_tcp_page(self) -> None:
         layout = create_page_layout(self.tcp_page)
 
-        config_card, config_layout, input_layout = (
+        config_card, config_layout, _, input_layout = (
             self._create_config_card()
         )
 

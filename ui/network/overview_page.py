@@ -310,14 +310,7 @@ class OverviewPage(QWidget):
             color: #202938;
         """)
 
-        subtitle = QLabel("查看公网出口、本机网络适配器及网络配置")
-        subtitle.setStyleSheet("""
-            font-size: 13px;
-            color: #8992a2;
-        """)
-
         main_layout.addWidget(title)
-        main_layout.addWidget(subtitle)
 
         # 顶部操作栏
         action_layout = QHBoxLayout()

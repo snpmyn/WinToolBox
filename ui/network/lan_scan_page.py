@@ -323,16 +323,7 @@ class LanScanPage(QWidget):
             color: #1e293b;
         """)
 
-        subtitle = QLabel(
-            "扫描当前局域网，发现在线设备及其网络信息"
-        )
-        subtitle.setStyleSheet("""
-            font-size: 12px;
-            color: #8793a3;
-        """)
-
         title_layout.addWidget(title)
-        title_layout.addWidget(subtitle)
 
         header_layout.addLayout(title_layout)
         header_layout.addStretch()
