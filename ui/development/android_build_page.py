@@ -1068,7 +1068,7 @@ class AndroidBuildPage(QWidget):
         )
 
         message = (
-            "外部配置文件不存在\n已清空页面中的旧配置。\n\n"
+            "外部配置文件不存在\n已清空页面中的旧配置\n\n"
             f"配置文件位置\n{self.config_path}\n\n"
             "请点击「重新加载」恢复默认配置\n"
             "或重新导入配置文件"
