@@ -119,16 +119,7 @@ class ResourceMonitorPage(QWidget):
             color: #1e293b;
         """)
 
-        subtitle_label = QLabel(
-            "实时查看计算机 CPU、内存、磁盘运行状态"
-        )
-        subtitle_label.setStyleSheet("""
-            font-size: 12px;
-            color: #8793a3;
-        """)
-
         title_layout.addWidget(title_label)
-        title_layout.addWidget(subtitle_label)
 
         header_layout.addLayout(title_layout)
         header_layout.addStretch()
