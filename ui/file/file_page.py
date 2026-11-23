@@ -5,7 +5,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QPushButton,
     QStackedWidget,
-    QLabel,
     QFrame
 )
 
@@ -46,16 +45,6 @@ class FilePage(QWidget):
         nav_layout = QVBoxLayout(nav_card)
         nav_layout.setContentsMargins(12, 15, 12, 15)
         nav_layout.setSpacing(8)
-
-        nav_title = QLabel("文件工具")
-        nav_title.setStyleSheet("""
-            font-size: 16px;
-            font-weight: bold;
-            color: #263445;
-            padding: 5px;
-        """)
-
-        nav_layout.addWidget(nav_title)
 
         # 工具页面
         self.tools = [
