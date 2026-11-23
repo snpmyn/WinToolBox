@@ -29,6 +29,7 @@ class MainWindow(QMainWindow):
         self.menu_title = None
         self.toggle_button = None
         self.logo = None
+        self.top_layout = None
         self.sidebar_layout = None
         self.sidebar = None
 
@@ -86,7 +87,9 @@ class MainWindow(QMainWindow):
         self.sidebar_layout.setSpacing(8)
 
         # 顶部区域
-        top_layout = QHBoxLayout()
+        self.top_layout = QHBoxLayout()
+        self.top_layout.setContentsMargins(0, 0, 0, 0)
+        self.top_layout.setSpacing(0)
 
         self.logo = QLabel("WinToolBox")
         self.logo.setStyleSheet("""
@@ -116,11 +119,11 @@ class MainWindow(QMainWindow):
 
         self.toggle_button.clicked.connect(self.toggle_sidebar)
 
-        top_layout.addWidget(self.logo)
-        top_layout.addStretch()
-        top_layout.addWidget(self.toggle_button)
+        self.top_layout.addWidget(self.logo)
+        self.top_layout.addStretch()
+        self.top_layout.addWidget(self.toggle_button)
 
-        self.sidebar_layout.addLayout(top_layout)
+        self.sidebar_layout.addLayout(self.top_layout)
         self.sidebar_layout.addSpacing(30)
 
         # 菜单标题
@@ -271,6 +274,14 @@ class MainWindow(QMainWindow):
 
         self.nav_buttons[index].setChecked(True)
 
+    # 清空顶部布局中的项
+    def _clear_top_layout(self):
+        while self.top_layout.count():
+            item = self.top_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+
     # 收起或展开导航栏
     def toggle_sidebar(self):
 
@@ -288,6 +299,11 @@ class MainWindow(QMainWindow):
             self.logo.hide()
             self.menu_title.hide()
             self.version_label.hide()
+
+            self._clear_top_layout()
+            self.top_layout.addStretch()
+            self.top_layout.addWidget(self.toggle_button)
+            self.top_layout.addStretch()
 
             for item in self.nav_button_widgets:
                 button = item["button"]
@@ -318,7 +334,12 @@ class MainWindow(QMainWindow):
                 15, 20, 15, 20
             )
 
+            self._clear_top_layout()
             self.logo.show()
+            self.top_layout.addWidget(self.logo)
+            self.top_layout.addStretch()
+            self.top_layout.addWidget(self.toggle_button)
+
             self.menu_title.show()
             self.version_label.show()
 

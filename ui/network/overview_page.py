@@ -69,7 +69,6 @@ class NetworkWorker(QThread):
             except UnicodeDecodeError:
                 output = process.stdout.decode("utf-8", errors="ignore")
 
-
         except (
                 subprocess.SubprocessError,
                 OSError,
@@ -353,7 +352,7 @@ class OverviewPage(QWidget):
         adapter_layout.setContentsMargins(20, 18, 20, 18)
         adapter_layout.setSpacing(15)
 
-        adapter_title = QLabel("🖧  本机网络适配器")
+        adapter_title = QLabel("🔌  本机网络适配器")
         adapter_title.setStyleSheet(self.section_title_style())
         adapter_layout.addWidget(adapter_title)
 
@@ -439,6 +438,7 @@ class OverviewPage(QWidget):
 
         adapter_layout.addLayout(grid)
         left_layout.addWidget(adapter_card)
+        left_layout.addStretch()
 
         # 右侧网络状态说明：无边框样式
         tip_widget = QWidget()
