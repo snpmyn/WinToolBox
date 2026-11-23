@@ -531,7 +531,7 @@ class JsonToolPage(QWidget):
         if isinstance(value, dict):
 
             # noinspection DuplicatedCode
-            summary = f"{{...}} ({len(value)} 个键)"
+            summary = f"{{...}} {len(value)} 个键"
 
             item = QTreeWidgetItem(
                 [label, summary]
@@ -567,7 +567,7 @@ class JsonToolPage(QWidget):
         elif isinstance(value, list):
 
             # noinspection DuplicatedCode
-            summary = f"[...] ({len(value)} 项)"
+            summary = f"[...] {len(value)} 项"
 
             item = QTreeWidgetItem(
                 [label, summary]
