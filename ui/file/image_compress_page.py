@@ -51,31 +51,21 @@ class DownArrowLabel(QLabel):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-
         self.setFixedSize(24, 28)
-
         self.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents
         )
 
     def paintEvent(self, event):
         painter = QPainter(self)
-
         painter.setRenderHint(
             QPainter.RenderHint.Antialiasing
         )
 
         pen = QPen(QColor("#64748b"))
-
         pen.setWidthF(1.6)
-
-        pen.setCapStyle(
-            Qt.PenCapStyle.RoundCap
-        )
-
-        pen.setJoinStyle(
-            Qt.PenJoinStyle.RoundJoin
-        )
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
 
         painter.setPen(pen)
 
@@ -91,37 +81,25 @@ class DownArrowLabel(QLabel):
         painter.end()
 
 
-# SpinBox 上下箭头自绘
 class SpinBoxArrowLabel(QLabel):
 
     def __init__(self, direction, parent=None):
         super().__init__(parent)
-
         self.direction = direction
-
         self.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents
         )
 
     def paintEvent(self, event):
-
         painter = QPainter(self)
-
         painter.setRenderHint(
             QPainter.RenderHint.Antialiasing
         )
 
         pen = QPen(QColor("#64748b"))
-
         pen.setWidthF(1.5)
-
-        pen.setCapStyle(
-            Qt.PenCapStyle.RoundCap
-        )
-
-        pen.setJoinStyle(
-            Qt.PenJoinStyle.RoundJoin
-        )
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
 
         painter.setPen(pen)
 
@@ -129,15 +107,12 @@ class SpinBoxArrowLabel(QLabel):
         center_y = self.height() / 2
 
         if self.direction == "up":
-
             points = [
                 QPointF(center_x - 3.5, center_y + 1),
                 QPointF(center_x, center_y - 2.5),
                 QPointF(center_x + 3.5, center_y + 1)
             ]
-
         else:
-
             points = [
                 QPointF(center_x - 3.5, center_y - 1),
                 QPointF(center_x, center_y + 2.5),
@@ -145,31 +120,21 @@ class SpinBoxArrowLabel(QLabel):
             ]
 
         painter.drawPolyline(points)
-
         painter.end()
 
 
-# 自定义上下箭头 SpinBox
 class ArrowSpinBox(QSpinBox):
 
     def __init__(self, parent=None):
         super().__init__(parent)
 
-        self.up_arrow = SpinBoxArrowLabel(
-            "up",
-            self
-        )
-
-        self.down_arrow = SpinBoxArrowLabel(
-            "down",
-            self
-        )
+        self.up_arrow = SpinBoxArrowLabel("up", self)
+        self.down_arrow = SpinBoxArrowLabel("down", self)
 
         self.update_arrow_position()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-
         self.update_arrow_position()
 
     def update_arrow_position(self):
@@ -215,7 +180,6 @@ class ImageCompressWorker(QThread):
         self.max_height = max_height
 
     def run(self):
-
         success_count = 0
         failed_count = 0
 
@@ -225,7 +189,6 @@ class ImageCompressWorker(QThread):
             total = len(self.images)
 
             for index, image_path in enumerate(self.images):
-
                 try:
                     output_path = self.compress_image(
                         image_path,
@@ -243,13 +206,11 @@ class ImageCompressWorker(QThread):
                     success_count += 1
 
                 except Exception as e:
-
                     self.image_finished.emit(
                         index,
                         f"压缩失败：{e}",
                         "--"
                     )
-
                     failed_count += 1
 
                 self.progress_changed.emit(
@@ -269,20 +230,14 @@ class ImageCompressWorker(QThread):
     def compress_image(self, image_path, index):
 
         with Image.open(image_path) as original:
-
             image = original.copy()
             original_format = original.format
 
-            # 确定输出格式
             if self.output_format == "保持原格式":
-
                 output_format = original_format or "JPEG"
-
             else:
-
                 output_format = self.output_format
 
-            # 统一格式名称
             format_map = {
                 "JPG": "JPEG",
                 "JPEG": "JPEG",
@@ -306,22 +261,14 @@ class ImageCompressWorker(QThread):
                 ".jpg"
             )
 
-            # 按最大宽度和最大高度缩放，保持宽高比例
-            max_width = self.max_width
-            max_height = self.max_height
-
-            if max_width <= 0:
-                max_width = image.width
-
-            if max_height <= 0:
-                max_height = image.height
+            max_width = self.max_width or image.width
+            max_height = self.max_height or image.height
 
             image.thumbnail(
                 (max_width, max_height),
                 Image.Resampling.LANCZOS
             )
 
-            # 生成输出文件名
             filename = os.path.splitext(
                 os.path.basename(image_path)
             )[0]
@@ -331,11 +278,9 @@ class ImageCompressWorker(QThread):
                 f"{filename}_compressed_{index + 1}{extension}"
             )
 
-            # JPEG 不支持透明通道，使用白色背景
             if output_format == "JPEG":
 
                 if image.mode in ("RGBA", "LA"):
-
                     rgba_image = image.convert("RGBA")
 
                     background = Image.new(
@@ -352,7 +297,6 @@ class ImageCompressWorker(QThread):
                     image = background
 
                 elif image.mode != "RGB":
-
                     image = image.convert("RGB")
 
                 image.save(
@@ -388,16 +332,12 @@ class ImageCompressWorker(QThread):
 
     @staticmethod
     def format_bytes(size):
-
         units = ["B", "KB", "MB", "GB"]
-
         value = float(size)
 
         for unit in units:
-
             if value < 1024 or unit == "GB":
                 return f"{value:.2f} {unit}"
-
             value /= 1024
 
         return "--"
@@ -408,15 +348,17 @@ class ImageCompressPage(QWidget):
     def __init__(self):
         super().__init__()
 
-        self.count_label = None
         self.image_paths = []
         self.worker = None
 
+        self.count_label = None
         self.image_table = None
         self.output_input = None
+
         self.quality_slider = None
         self.quality_label = None
         self.quality_hint_label = None
+
         self.format_combo = None
         self.format_arrow = None
 
@@ -425,7 +367,15 @@ class ImageCompressPage(QWidget):
 
         self.progress_bar = None
         self.progress_label = None
-        self.status_label = None
+
+        # 状态标签必须在 setup_ui() 之前创建
+        self.status_label = QLabel("等待添加图片")
+        self.status_label.setStyleSheet("""
+            font-size: 12px;
+            color: #64748b;
+            background: transparent;
+            border: none;
+        """)
 
         self.add_button = None
         self.remove_button = None
@@ -476,12 +426,10 @@ class ImageCompressPage(QWidget):
                 min-height: 20px;
             }
 
-            /* 下拉框右侧预留箭头空间 */
             QComboBox {
                 padding-right: 25px;
             }
 
-            /* 下拉按钮区域 */
             QComboBox::drop-down {
                 subcontrol-origin: padding;
                 subcontrol-position: top right;
@@ -490,19 +438,16 @@ class ImageCompressPage(QWidget):
                 background: transparent;
             }
 
-            /* 隐藏 Qt 默认下拉箭头 */
             QComboBox::down-arrow {
                 image: none;
                 width: 0px;
                 height: 0px;
             }
 
-            /* SpinBox 右侧预留上下箭头空间 */
             QSpinBox {
                 padding-right: 25px;
             }
 
-            /* SpinBox 上方按钮区域 */
             QSpinBox::up-button {
                 subcontrol-origin: border;
                 subcontrol-position: top right;
@@ -511,7 +456,6 @@ class ImageCompressPage(QWidget):
                 background: transparent;
             }
 
-            /* SpinBox 下方按钮区域 */
             QSpinBox::down-button {
                 subcontrol-origin: border;
                 subcontrol-position: bottom right;
@@ -520,7 +464,6 @@ class ImageCompressPage(QWidget):
                 background: transparent;
             }
 
-            /* 隐藏 Qt 默认上下箭头 */
             QSpinBox::up-arrow,
             QSpinBox::down-arrow {
                 image: none;
@@ -528,7 +471,8 @@ class ImageCompressPage(QWidget):
                 height: 0px;
             }
 
-            QLineEdit:focus, QComboBox:focus,
+            QLineEdit:focus,
+            QComboBox:focus,
             QSpinBox:focus {
                 border-color: #93c5fd;
             }
@@ -570,7 +514,6 @@ class ImageCompressPage(QWidget):
 
         self.setup_ui()
 
-    # 初始化界面
     def setup_ui(self):
 
         main_layout = QVBoxLayout(self)
@@ -591,17 +534,8 @@ class ImageCompressPage(QWidget):
         """)
 
         title_layout.addWidget(title_label)
-
         header_layout.addLayout(title_layout)
         header_layout.addStretch()
-
-        self.status_label = QLabel("等待添加图片")
-        self.status_label.setStyleSheet("""
-            font-size: 12px;
-            color: #64748b;
-        """)
-
-        header_layout.addWidget(self.status_label)
 
         main_layout.addLayout(header_layout)
 
@@ -621,10 +555,7 @@ class ImageCompressPage(QWidget):
 
         setting_layout.addWidget(setting_title)
 
-        # 第一行：压缩质量
-        first_row = QHBoxLayout()
-        first_row.setSpacing(18)
-
+        # 压缩质量
         quality_layout = QVBoxLayout()
         quality_layout.setSpacing(7)
 
@@ -660,7 +591,6 @@ class ImageCompressPage(QWidget):
 
         quality_layout.addWidget(self.quality_slider)
 
-        # 质量提示
         self.quality_hint_label = QLabel(
             "均衡模式：兼顾图片画质与文件大小"
         )
@@ -673,19 +603,14 @@ class ImageCompressPage(QWidget):
 
         quality_layout.addWidget(self.quality_hint_label)
 
-        first_row.addLayout(quality_layout, 1)
+        setting_layout.addLayout(quality_layout)
 
-        setting_layout.addLayout(first_row)
-
-        # 第二行：最大宽度、最大高度、输出格式
+        # 最大宽度、最大高度、输出格式
         size_layout = QHBoxLayout()
         size_layout.setSpacing(10)
 
-        size_layout.addWidget(
-            create_info_label("最大宽度")
-        )
+        size_layout.addWidget(create_info_label("最大宽度"))
 
-        # noinspection DuplicatedCode
         self.max_width_spin = ArrowSpinBox()
         self.max_width_spin.setRange(0, 10000)
         self.max_width_spin.setValue(0)
@@ -694,14 +619,10 @@ class ImageCompressPage(QWidget):
         self.max_width_spin.setSpecialValueText("不限制")
 
         size_layout.addWidget(self.max_width_spin)
-
         size_layout.addSpacing(15)
 
-        size_layout.addWidget(
-            create_info_label("最大高度")
-        )
+        size_layout.addWidget(create_info_label("最大高度"))
 
-        # noinspection DuplicatedCode
         self.max_height_spin = ArrowSpinBox()
         self.max_height_spin.setRange(0, 10000)
         self.max_height_spin.setValue(0)
@@ -710,15 +631,11 @@ class ImageCompressPage(QWidget):
         self.max_height_spin.setSpecialValueText("不限制")
 
         size_layout.addWidget(self.max_height_spin)
-
         size_layout.addSpacing(15)
 
-        size_layout.addWidget(
-            create_info_label("输出格式")
-        )
+        size_layout.addWidget(create_info_label("输出格式"))
 
         self.format_combo = QComboBox()
-
         self.format_combo.addItems([
             "保持原格式",
             "JPEG",
@@ -732,21 +649,11 @@ class ImageCompressPage(QWidget):
             )
         )
 
-        # 下拉箭头覆盖层
-        # noinspection DuplicatedCode
-        self.format_arrow = DownArrowLabel(
-            self.format_combo
-        )
-
-        self.format_arrow.move(
-            self.format_combo.width() - self.format_arrow.width(),
-            (self.format_combo.height() - self.format_arrow.height()) // 2
-        )
+        self.format_arrow = DownArrowLabel(self.format_combo)
 
         self.format_combo.resizeEvent = self.combo_resize_event
 
         size_layout.addWidget(self.format_combo)
-
         size_layout.addStretch()
 
         setting_layout.addLayout(size_layout)
@@ -795,14 +702,10 @@ class ImageCompressPage(QWidget):
         self.output_input.setReadOnly(True)
 
         choose_button = QPushButton("选择目录")
-        choose_button.clicked.connect(
-            self.choose_output_dir
-        )
+        choose_button.clicked.connect(self.choose_output_dir)
 
         self.open_folder_button = QPushButton("打开目录")
-        self.open_folder_button.clicked.connect(
-            self.open_output_dir
-        )
+        self.open_folder_button.clicked.connect(self.open_output_dir)
 
         output_row.addWidget(self.output_input, 1)
         output_row.addWidget(choose_button)
@@ -884,19 +787,13 @@ class ImageCompressPage(QWidget):
         button_layout.setSpacing(8)
 
         self.add_button = QPushButton("＋ 添加图片")
-        self.add_button.clicked.connect(
-            self.add_images
-        )
+        self.add_button.clicked.connect(self.add_images)
 
         self.remove_button = QPushButton("移除选中")
-        self.remove_button.clicked.connect(
-            self.remove_selected
-        )
+        self.remove_button.clicked.connect(self.remove_selected)
 
         self.clear_button = QPushButton("清空列表")
-        self.clear_button.clicked.connect(
-            self.clear_images
-        )
+        self.clear_button.clicked.connect(self.clear_images)
 
         self.compress_button = QPushButton("开始压缩")
         self.compress_button.setStyleSheet("""
@@ -922,21 +819,22 @@ class ImageCompressPage(QWidget):
             }
         """)
 
-        self.compress_button.clicked.connect(
-            self.start_compression
-        )
+        self.compress_button.clicked.connect(self.start_compression)
 
         button_layout.addWidget(self.add_button)
         button_layout.addWidget(self.remove_button)
         button_layout.addWidget(self.clear_button)
         button_layout.addStretch()
+
+        # 状态提示位于开始压缩按钮左侧
+        button_layout.addWidget(self.status_label)
         button_layout.addWidget(self.compress_button)
 
         list_layout.addLayout(button_layout)
 
         main_layout.addWidget(list_card, 1)
 
-        # 进度卡片
+        # 压缩进度卡片
         progress_card = create_card()
 
         progress_layout = QVBoxLayout(progress_card)
@@ -959,7 +857,6 @@ class ImageCompressPage(QWidget):
             font-weight: bold;
         """)
 
-        # noinspection DuplicatedCode
         progress_header.addWidget(progress_title)
         progress_header.addStretch()
         progress_header.addWidget(self.progress_label)
@@ -976,12 +873,11 @@ class ImageCompressPage(QWidget):
 
         main_layout.addWidget(progress_card)
 
-        # 初始化质量提示
         self.update_quality_label(
             self.quality_slider.value()
         )
 
-    # 下拉框尺寸变化时，调整箭头位置
+    # 下拉框尺寸变化时调整箭头位置
     def combo_resize_event(self, event):
 
         QComboBox.resizeEvent(
@@ -994,70 +890,57 @@ class ImageCompressPage(QWidget):
             (self.format_combo.height() - self.format_arrow.height()) // 2
         )
 
-    # 更新质量显示、滑块颜色和提示
+    # 更新压缩质量提示
     def update_quality_label(self, value):
 
         self.quality_label.setText(f"{value}%")
 
-        # 根据质量数值划分颜色档位
         if value <= 20:
-
             color = "#ef4444"
             hint = "极强压缩：文件更小，但画质损失可能比较明显。"
 
         elif value <= 30:
-
             color = "#f05252"
             hint = "强压缩：适合对画质要求不高的场景"
 
         elif value <= 40:
-
             color = "#f97316"
             hint = "较强压缩：优先减小文件体积"
 
         elif value <= 50:
-
             color = "#fb923c"
             hint = "偏强压缩：文件体积较小，画质会有所损失。"
 
         elif value <= 60:
-
             color = "#eab308"
             hint = "中等压缩：画质与文件大小适当平衡"
 
         elif value <= 70:
-
             color = "#a3b82a"
             hint = "适中质量：画质和文件大小比较均衡"
 
         elif value <= 80:
-
             color = "#65a30d"
             hint = "均衡模式：兼顾图片画质与文件大小"
 
         elif value <= 90:
-
             color = "#22c55e"
             hint = "高质量：画质保留较好，文件可能更大。"
 
         else:
-
             color = "#16a34a"
             hint = "极高质量：尽可能保留画质，文件体积可能明显增加。"
 
-        # PNG 不受质量滑块影响
         if self.format_combo.currentText() == "PNG":
             color = "#94a3b8"
             hint = "PNG 使用无损压缩，当前质量设置不会生效。"
 
-        # 百分比文字颜色
         self.quality_label.setStyleSheet(f"""
             color: {color};
             font-size: 12px;
             font-weight: bold;
         """)
 
-        # 提示文字颜色
         self.quality_hint_label.setText(hint)
 
         self.quality_hint_label.setStyleSheet(f"""
@@ -1066,7 +949,6 @@ class ImageCompressPage(QWidget):
             background: transparent;
         """)
 
-        # 滑块颜色与百分比、提示文字保持一致
         self.quality_slider.setStyleSheet(f"""
             QSlider::groove:horizontal {{
                 height: 5px;
@@ -1120,45 +1002,32 @@ class ImageCompressPage(QWidget):
 
             try:
                 with Image.open(path) as image:
-
                     width, height = image.size
 
                 file_size = os.path.getsize(path)
 
                 row = self.image_table.rowCount()
-
                 self.image_table.insertRow(row)
-
                 self.image_paths.append(path)
 
                 self.set_table_item(
-                    row,
-                    0,
-                    os.path.basename(path)
+                    row, 0, os.path.basename(path)
                 )
 
                 self.set_table_item(
-                    row,
-                    1,
-                    self.format_bytes(file_size)
+                    row, 1, self.format_bytes(file_size)
                 )
 
                 self.set_table_item(
-                    row,
-                    2,
-                    f"{width} × {height}"
+                    row, 2, f"{width} × {height}"
                 )
 
                 self.set_table_item(
-                    row,
-                    3,
-                    "等待压缩"
+                    row, 3, "等待压缩"
                 )
 
                 self.set_table_item(
-                    row,
-                    4,
-                    "--"
+                    row, 4, "--"
                 )
 
                 added_count += 1
@@ -1169,9 +1038,9 @@ class ImageCompressPage(QWidget):
         self.update_count()
 
         self.status_label.setText(
-            f"已添加 {added_count} 张图片"
+            f"已添加 {added_count} 张 🟢 当前共 {len(self.image_paths)} 张"
             if added_count
-            else "没有添加新的有效图片"
+            else f"没有添加新的有效图片 🟠 当前共 {len(self.image_paths)} 张"
         )
 
     # 设置表格内容
@@ -1183,11 +1052,7 @@ class ImageCompressPage(QWidget):
             Qt.AlignmentFlag.AlignCenter
         )
 
-        self.image_table.setItem(
-            row,
-            column,
-            item
-        )
+        self.image_table.setItem(row, column, item)
 
     # 更新图片数量
     def update_count(self):
@@ -1208,7 +1073,7 @@ class ImageCompressPage(QWidget):
         )
 
         if not rows:
-            self.status_label.setText("请先选择需要移除的图片")
+            self.status_label.setText("🔴 请先选择需要移除的图片")
             return
 
         for row in rows:
@@ -1218,14 +1083,14 @@ class ImageCompressPage(QWidget):
         self.update_count()
 
         self.status_label.setText(
-            f"已移除 {len(rows)} 张图片"
+            f"已移除 {len(rows)} 张 🟠 剩余 {len(self.image_paths)} 张"
         )
 
     # 清空图片列表
     def clear_images(self):
 
         if not self.image_paths:
-            self.status_label.setText("图片列表已经为空")
+            self.status_label.setText("🟢 图片列表已经为空")
             return
 
         self.image_paths.clear()
@@ -1236,7 +1101,9 @@ class ImageCompressPage(QWidget):
 
         self.update_count()
 
-        self.status_label.setText("图片列表已清空")
+        self.status_label.setText(
+            "已清空图片列表 🟢 剩余 0 张"
+        )
 
     # 选择输出目录
     def choose_output_dir(self):
@@ -1261,7 +1128,6 @@ class ImageCompressPage(QWidget):
                 "提示",
                 "输出目录尚未创建，请先完成一次图片压缩。"
             )
-
             return
 
         QDesktopServices.openUrl(
@@ -1272,7 +1138,7 @@ class ImageCompressPage(QWidget):
     def start_compression(self):
 
         if not self.image_paths:
-            self.status_label.setText("请先添加需要压缩的图片")
+            self.status_label.setText("🔴 请先添加需要压缩的图片")
             return
 
         output_dir = self.output_input.text().strip()
@@ -1281,7 +1147,6 @@ class ImageCompressPage(QWidget):
             self.status_label.setText("请先选择输出目录")
             return
 
-        # 重置列表状态
         for row in range(self.image_table.rowCount()):
             self.set_table_item(row, 3, "等待压缩")
             self.set_table_item(row, 4, "--")
@@ -1293,10 +1158,8 @@ class ImageCompressPage(QWidget):
 
         self.status_label.setText("正在压缩图片...")
 
-        images = list(self.image_paths)
-
         self.worker = ImageCompressWorker(
-            images=images,
+            images=list(self.image_paths),
             output_dir=output_dir,
             quality=self.quality_slider.value(),
             output_format=self.format_combo.currentText(),
@@ -1359,11 +1222,9 @@ class ImageCompressPage(QWidget):
     def format_bytes(size):
 
         units = ["B", "KB", "MB", "GB"]
-
         value = float(size)
 
         for unit in units:
-
             if value < 1024 or unit == "GB":
                 return f"{value:.2f} {unit}"
 

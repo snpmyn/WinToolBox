@@ -1250,7 +1250,7 @@ class DiagnosticsPage(QWidget):
             else:
                 set_status(
                     self.ping_status,
-                    "检测完成，存在丢包",
+                    "检测完成 🟠 存在丢包",
                     "warning",
                 )
 
@@ -1266,7 +1266,7 @@ class DiagnosticsPage(QWidget):
         elif self.tcp_open_count > 0:
             set_status(
                 self.tcp_status,
-                f"检测完成，开放 {self.tcp_open_count} 个端口",
+                f"检测完成 🟢 开放 {self.tcp_open_count} 个端口",
                 "success",
             )
 
