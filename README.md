@@ -25,3 +25,7 @@ python -m pip install pyinstaller
 ```
 python -m PyInstaller --onefile --windowed --name WinToolBox main.py
 ```
+
+```
+pyinstaller -F -w --add-data "resources/tasks.json;resources" --name WinToolBox main.py
+```

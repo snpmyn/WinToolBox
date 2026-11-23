@@ -1,0 +1,39 @@
+{
+  "project_root": "C:\\Users\\snpmy\\StudioProjects\\Today",
+  "variants": [
+    {
+      "name": "开发版 Debug",
+      "task": ":app:assembleDevelopDebug",
+      "apk_path": "app\\build\\outputs\\apk\\develop\\debug"
+    },
+    {
+      "name": "开发版 Release",
+      "task": ":app:assembleDevelopRelease",
+      "apk_path": "app\\build\\outputs\\apk\\develop\\release"
+    },
+    {
+      "name": "生产版 Debug",
+      "task": ":app:assembleProductDebug",
+      "apk_path": "app\\build\\outputs\\apk\\product\\debug"
+    },
+    {
+      "name": "生产版 Release",
+      "task": ":app:assembleProductRelease",
+      "apk_path": "app\\build\\outputs\\apk\\product\\release"
+    }
+  ],
+  "quick_actions": [
+    {
+      "name": "清理工程 (Clean)",
+      "cmd": ".\\gradlew.bat :app:clean"
+    },
+    {
+      "name": "查看 Gradle 版本",
+      "cmd": ".\\gradlew.bat --version"
+    },
+    {
+      "name": "打开 APK 输出总目录",
+      "cmd": "explorer .\\app\\build\\outputs\\apk"
+    }
+  ]
+}
