@@ -479,10 +479,11 @@ class DiagnosticsPage(QWidget):
 
     def init_ping_page(self) -> None:
         layout = create_page_layout(self.ping_page)
-        config_card, _, input_layout = self._create_config_card()
+        config_card, config_layout, input_layout = self._create_config_card()
 
         self._configure_host_input(self.ping_host, "请输入域名或 IP 地址")
         self._configure_spin_box(self.ping_count, 1, 999, 4, " 次")
+        self.ping_count.setToolTip("发送 Ping 探测包次数（1~999 次），单次等待约 1 秒")
 
         input_layout.addWidget(self.ping_host, 1)
         input_layout.addWidget(self.ping_count)
@@ -493,6 +494,17 @@ class DiagnosticsPage(QWidget):
             self.start_ping,
         )
 
+        ping_tip = QLabel("次数：发送探测包次数（1~999 次），单次等待约 1 秒")
+        ping_tip.setStyleSheet("""
+            QLabel {
+                color: #8490a3;
+                font-size: 12px;
+                border: none;
+                background: transparent;
+            }
+        """)
+
+        config_layout.addWidget(ping_tip)
         layout.addWidget(config_card)
 
         ping_cards = [
@@ -532,6 +544,7 @@ class DiagnosticsPage(QWidget):
         self.tcp_ports.setStyleSheet(input_style())
 
         self._configure_spin_box(self.tcp_timeout, 1, 30, 3, " 秒")
+        self.tcp_timeout.setToolTip("单个端口的连接超时时间（1~30 秒），非全部端口总耗时")
 
         input_layout.addWidget(self.tcp_host, 1)
         input_layout.addWidget(self.tcp_ports)
@@ -543,7 +556,7 @@ class DiagnosticsPage(QWidget):
             self.start_tcp,
         )
 
-        tip = QLabel("支持多个端口，使用英文逗号分隔，例如：80,443,8080")
+        tip = QLabel("支持多个端口，使用英文逗号分隔，例如：80,443,8080；秒数为单个端口连接超时时间")
         tip.setStyleSheet("""
             QLabel {
                 color: #8490a3;
