@@ -1,4 +1,5 @@
 import json
+from typing import Any, Dict
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
@@ -33,7 +34,9 @@ class JsonToolPage(QWidget):
         self.msg_label = None
         self.indent_combo = None
         self.json_tree = None
-        self._tree_node_data = {}
+
+        # 明确节点数据字典的类型
+        self._tree_node_data: Dict[QTreeWidgetItem, Dict[str, Any]] = {}
 
         self.setAutoFillBackground(False)
 
@@ -527,7 +530,7 @@ class JsonToolPage(QWidget):
 
         if isinstance(value, dict):
 
-            # 对象节点使用文字描述
+            # 对象节点使用橙色标识
             # noinspection DuplicatedCode
             summary = f"对象 🟠 {len(value)} 个键"
 
@@ -535,7 +538,7 @@ class JsonToolPage(QWidget):
                 [label, summary]
             )
 
-            # 对象摘要整段显示为绿色
+            # 对象摘要显示为橙色
             item.setForeground(1, QColor("#f59e0b"))
 
             if parent is None:
@@ -564,7 +567,7 @@ class JsonToolPage(QWidget):
 
         elif isinstance(value, list):
 
-            # 数组节点使用文字描述
+            # 数组节点使用蓝色标识
             # noinspection DuplicatedCode
             summary = f"数组 🔵 {len(value)} 项"
 
@@ -572,7 +575,7 @@ class JsonToolPage(QWidget):
                 [label, summary]
             )
 
-            # 数组摘要整段显示为绿色
+            # 数组摘要显示为蓝色
             item.setForeground(1, QColor("#3b82f6"))
 
             if parent is None:
