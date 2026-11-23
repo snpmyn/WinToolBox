@@ -4,9 +4,10 @@ import subprocess
 import time
 from typing import Callable, Optional
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, Signal, QTimer
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -403,16 +404,7 @@ class DiagnosticsPage(QWidget):
             }
         """)
 
-        subtitle = QLabel("Ping 连通性检测与 TCP 端口检测")
-        subtitle.setStyleSheet("""
-            QLabel {
-                font-size: 13px;
-                color: #8490a3;
-            }
-        """)
-
         main_layout.addWidget(title)
-        main_layout.addWidget(subtitle)
 
         self.tabs.setStyleSheet("""
             QTabWidget::pane {
@@ -568,7 +560,7 @@ class DiagnosticsPage(QWidget):
         )
 
         ping_tip = QLabel(
-            "次数：发送探测包次数（1~999 次），单次等待约 1 秒"
+            "右侧次数：发送探测包次数（1 ~ 999 次）"
         )
         ping_tip.setStyleSheet("""
             QLabel {
@@ -722,6 +714,24 @@ class DiagnosticsPage(QWidget):
         header = QHBoxLayout()
         title = create_section_title("检测结果")
 
+        # 复制按钮
+        copy_button = QPushButton("复制")
+        copy_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+        copy_button.setStyleSheet("""
+            QPushButton {
+                color: #64748b;
+                background: transparent;
+                border: none;
+                font-size: 12px;
+            }
+            QPushButton:hover {
+                color: #3478f6;
+            }
+        """)
+
+        # 清空按钮
         clear_button = QPushButton("清空")
         clear_button.setCursor(
             Qt.CursorShape.PointingHandCursor
@@ -738,12 +748,30 @@ class DiagnosticsPage(QWidget):
             }
         """)
 
+        # 复制当前检测结果
+        def copy_results() -> None:
+            text = result_text.toPlainText()
+
+            if not text.strip():
+                copy_button.setText("暂无内容")
+            else:
+                QApplication.clipboard().setText(text)
+                copy_button.setText("已复制")
+
+            QTimer.singleShot(
+                1500,
+                lambda: copy_button.setText("复制")
+            )
+
+        copy_button.clicked.connect(copy_results)
         clear_button.clicked.connect(clear_callback)
 
         header.addWidget(title)
         header.addStretch()
         header.addWidget(status_label)
         header.addSpacing(10)
+        header.addWidget(copy_button)
+        header.addSpacing(8)
         header.addWidget(clear_button)
 
         layout.addLayout(header)
