@@ -10,7 +10,11 @@ from PySide6.QtWidgets import (
 )
 
 from ui.development.base64_tool_page import Base64ToolPage
+from ui.development.hash_tool_page import HashToolPage
 from ui.development.json_tool_page import JsonToolPage
+from ui.development.regex_tool_page import RegexToolPage
+from ui.development.url_tool_page import UrlToolPage
+from ui.development.xml_tool_page import XmlToolPage
 
 
 class DevelopmentPage(QWidget):
@@ -85,10 +89,10 @@ class DevelopmentPage(QWidget):
         self.tools = [
             ("📋", "JSON 格式化", JsonToolPage()),
             ("🔐", "Base64 编解码", Base64ToolPage()),
-            ("🔑", "MD5 / SHA", self.create_placeholder("MD5 / SHA")),
-            ("🔄", "URL 编码", self.create_placeholder("URL 编码")),
-            ("📝", "XML 工具", self.create_placeholder("XML 工具")),
-            ("🧩", "正则表达式", self.create_placeholder("正则表达式")),
+            ("🔑", "MD5 / SHA", HashToolPage()),
+            ("🔄", "URL 编码", UrlToolPage()),
+            ("📝", "XML 工具", XmlToolPage()),
+            ("🧩", "正则表达式", RegexToolPage()),
         ]
 
         for index, (icon, name, page) in enumerate(self.tools):
