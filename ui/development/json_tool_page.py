@@ -1,6 +1,7 @@
 import json
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
@@ -13,13 +14,13 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QTreeWidget,
     QTreeWidgetItem,
-    QMenu
+    QMenu,
+    QApplication,
+    QHeaderView
 )
 
 
 def copy_to_clipboard(content):
-    from PySide6.QtWidgets import QApplication
-
     QApplication.clipboard().setText(content)
 
 
@@ -34,9 +35,14 @@ class JsonToolPage(QWidget):
         self.json_tree = None
         self._tree_node_data = {}
 
+        # JSON 容器节点摘要颜色
+        self.summary_color = QColor("#10b981")
+
+        self.setAutoFillBackground(False)
+
         self.setStyleSheet("""
             QWidget {
-                background-color: #f5f7fb;
+                background-color: transparent;
                 color: #334155;
                 font-family: "Microsoft YaHei";
             }
@@ -62,32 +68,32 @@ class JsonToolPage(QWidget):
             }
 
             QComboBox {
-    background-color: white;
-    border: 1px solid #dce3ec;
-    border-radius: 5px;
-    padding: 5px 10px;
-    padding-right: 24px;
-    min-width: 55px;
-    min-height: 20px;
-}
+                background-color: white;
+                border: 1px solid #dce3ec;
+                border-radius: 5px;
+                padding: 5px 10px;
+                padding-right: 24px;
+                min-width: 55px;
+                min-height: 20px;
+            }
 
-QComboBox::drop-down {
-    subcontrol-origin: padding;
-    subcontrol-position: top right;
-    width: 24px;
-    border: none;
-    background: transparent;
-}
+            QComboBox::drop-down {
+                subcontrol-origin: padding;
+                subcontrol-position: top right;
+                width: 24px;
+                border: none;
+                background: transparent;
+            }
 
-QComboBox::down-arrow {
-    image: none;
-    width: 7px;
-    height: 7px;
-    border-right: 1.5px solid #64748b;
-    border-bottom: 1.5px solid #64748b;
-    margin-right: 9px;
-    margin-top: -3px;
-}
+            QComboBox::down-arrow {
+                image: none;
+                width: 7px;
+                height: 7px;
+                border-right: 1.5px solid #64748b;
+                border-bottom: 1.5px solid #64748b;
+                margin-right: 9px;
+                margin-top: -3px;
+            }
 
             QPlainTextEdit {
                 background-color: #ffffff;
@@ -121,6 +127,7 @@ QComboBox::down-arrow {
 
     def setup_ui(self):
 
+        # noinspection DuplicatedCode
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(12)
@@ -174,6 +181,12 @@ QComboBox::down-arrow {
 
         # 编辑器和节点树
         splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setStyleSheet("""
+            QSplitter {
+                background-color: transparent;
+                border: none;
+            }
+        """)
 
         # JSON 编辑区
         editor_card = QFrame()
@@ -217,7 +230,49 @@ QComboBox::down-arrow {
         self.json_tree = QTreeWidget()
         self.json_tree.setColumnCount(2)
         self.json_tree.setHeaderLabels(["键 / 索引", "类型与值"])
-        self.json_tree.setColumnWidth(0, 180)
+
+        # 禁止文本省略
+        self.json_tree.setTextElideMode(
+            Qt.TextElideMode.ElideNone
+        )
+
+        # 禁止自动换行
+        self.json_tree.setWordWrap(False)
+
+        # 内容超出时显示横向滚动条
+        self.json_tree.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+
+        # 按像素滚动
+        self.json_tree.setHorizontalScrollMode(
+            QTreeWidget.ScrollMode.ScrollPerPixel
+        )
+
+        # 列宽自动适应内容
+        header = self.json_tree.header()
+
+        # 不允许最后一列强制填满剩余空间
+        header.setStretchLastSection(False)
+
+        # 放宽列宽限制，避免长内容被默认最大列宽限制
+        header.setMaximumSectionSize(10000)
+
+        # 第一列根据键名和索引自动调整
+        header.setSectionResizeMode(
+            0,
+            QHeaderView.ResizeMode.ResizeToContents
+        )
+
+        # 第二列根据值自动调整
+        header.setSectionResizeMode(
+            1,
+            QHeaderView.ResizeMode.ResizeToContents
+        )
+
+        # 计算所有节点的内容宽度
+        header.setResizeContentsPrecision(-1)
+
         self.json_tree.setContextMenuPolicy(
             Qt.ContextMenuPolicy.CustomContextMenu
         )
@@ -225,6 +280,7 @@ QComboBox::down-arrow {
         self.json_tree.customContextMenuRequested.connect(
             self.show_tree_menu
         )
+
         self.json_tree.itemDoubleClicked.connect(
             self.on_tree_double_click
         )
@@ -233,6 +289,7 @@ QComboBox::down-arrow {
 
         splitter.addWidget(editor_card)
         splitter.addWidget(tree_card)
+
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 1)
 
@@ -244,7 +301,6 @@ QComboBox::down-arrow {
         )
 
         self.msg_label.setAutoFillBackground(False)
-
         self.msg_label.setStyleSheet("""
             QLabel {
                 background-color: transparent;
@@ -418,7 +474,10 @@ QComboBox::down-arrow {
         if not raw:
             self.json_tree.clear()
             self._tree_node_data.clear()
-            self.msg_label.setText("JSON 为空，节点树已清空")
+
+            self.msg_label.setText(
+                "JSON 为空，节点树已清空"
+            )
             return
 
         try:
@@ -446,6 +505,20 @@ QComboBox::down-arrow {
             is_root=True
         )
 
+        # 根据所有节点内容重新计算两列宽度
+        self.adjust_tree_columns()
+
+    def adjust_tree_columns(self):
+
+        if self.json_tree is None:
+            return
+
+        # 第一列：根据所有键名和索引自动调整
+        self.json_tree.resizeColumnToContents(0)
+
+        # 第二列：根据所有类型和值自动调整
+        self.json_tree.resizeColumnToContents(1)
+
     def insert_json_node(
             self,
             parent,
@@ -457,11 +530,15 @@ QComboBox::down-arrow {
 
         if isinstance(value, dict):
 
+            # noinspection DuplicatedCode
             summary = f"{{...}} ({len(value)} 个键)"
 
             item = QTreeWidgetItem(
                 [label, summary]
             )
+
+            # 对象摘要整段显示为绿色
+            item.setForeground(1, self.summary_color)
 
             if parent is None:
                 self.json_tree.addTopLevelItem(item)
@@ -489,11 +566,15 @@ QComboBox::down-arrow {
 
         elif isinstance(value, list):
 
+            # noinspection DuplicatedCode
             summary = f"[...] ({len(value)} 项)"
 
             item = QTreeWidgetItem(
                 [label, summary]
             )
+
+            # 数组摘要整段显示为绿色
+            item.setForeground(1, self.summary_color)
 
             if parent is None:
                 self.json_tree.addTopLevelItem(item)
@@ -523,12 +604,15 @@ QComboBox::down-arrow {
 
             if isinstance(value, str):
                 display_value = f'"{value}"'
+
             elif value is None:
                 display_value = "null"
+
             elif isinstance(value, bool):
                 display_value = (
                     "true" if value else "false"
                 )
+
             else:
                 display_value = str(value)
 
@@ -562,12 +646,18 @@ QComboBox::down-arrow {
     def expand_all_json_nodes(self):
 
         self.json_tree.expandAll()
-        self.msg_label.setText("已展开所有 JSON 节点")
+
+        self.msg_label.setText(
+            "已展开所有 JSON 节点"
+        )
 
     def collapse_all_json_nodes(self):
 
         self.json_tree.collapseAll()
-        self.msg_label.setText("已折叠所有 JSON 节点")
+
+        self.msg_label.setText(
+            "已折叠所有 JSON 节点"
+        )
 
     def show_tree_menu(self, position):
 
@@ -603,22 +693,31 @@ QComboBox::down-arrow {
         )
 
         if action == expand_action:
+
             self.set_subtree_open(item, True)
 
         elif action == collapse_action:
+
             self.set_subtree_open(item, False)
 
         elif action == copy_json_action:
+
             self.copy_selected_node_json()
 
         elif action == copy_path_action:
+
             self.copy_selected_node_path()
 
     def on_tree_double_click(self, item):
 
         if item.childCount() > 0:
-            item.setExpanded(not item.isExpanded())
+
+            item.setExpanded(
+                not item.isExpanded()
+            )
+
         else:
+
             self.copy_selected_node_json()
 
     def copy_selected_node_json(self):
