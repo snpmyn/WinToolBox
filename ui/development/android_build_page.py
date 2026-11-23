@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QProcess, QUrl
+from PySide6.QtCore import Qt, QProcess, QUrl, QTimer
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QWidget,
@@ -25,6 +25,322 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QMessageBox,
 )
+
+
+class StyledMessageBox(QDialog):
+    """自定义统一风格的消息弹框"""
+
+    def __init__(
+            self,
+            parent,
+            title,
+            text,
+            _icon_type,
+            buttons=None,
+            default_button=None,
+            button_texts=None
+    ):
+        super().__init__(parent)
+
+        self.result_button = QMessageBox.StandardButton.NoButton
+
+        self.setWindowFlags(
+            Qt.WindowType.Dialog |
+            Qt.WindowType.FramelessWindowHint
+        )
+
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground
+        )
+
+        self.setWindowTitle(title)
+        self.setModal(True)
+        self.setFixedWidth(430)
+
+        if buttons is None:
+            buttons = QMessageBox.StandardButton.Ok
+
+        if button_texts is None:
+            button_texts = {}
+
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+
+        content_widget = QWidget()
+        content_widget.setObjectName("messageContent")
+
+        content_layout = QVBoxLayout(content_widget)
+        content_layout.setContentsMargins(22, 20, 22, 18)
+        content_layout.setSpacing(0)
+
+        main_layout.addWidget(content_widget)
+
+        # 标题区域
+        title_label = QLabel(title)
+        title_label.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+        title_label.setStyleSheet("""
+            QLabel {
+                color: #1e293b;
+                font-size: 15px;
+                font-weight: bold;
+                background: transparent;
+                border: none;
+            }
+        """)
+
+        content_layout.addWidget(title_label)
+        content_layout.addSpacing(18)
+
+        # 内容区域
+        content_label = QLabel(text)
+        content_label.setWordWrap(True)
+        content_label.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+        content_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        content_label.setStyleSheet("""
+            QLabel {
+                color: #64748b;
+                font-size: 12px;
+                background: transparent;
+                border: none;
+            }
+        """)
+
+        content_layout.addWidget(content_label)
+        content_layout.addSpacing(24)
+
+        # 分隔线
+        divider = QFrame()
+        divider.setFixedHeight(1)
+        divider.setStyleSheet("""
+            QFrame {
+                background-color: #edf0f4;
+                border: none;
+            }
+        """)
+
+        content_layout.addWidget(divider)
+        content_layout.addSpacing(16)
+
+        # 按钮区域
+        button_layout = QHBoxLayout()
+        button_layout.setSpacing(8)
+
+        button_layout.addStretch()
+
+        button_order = (
+            QMessageBox.StandardButton.Ok,
+            QMessageBox.StandardButton.Yes,
+            QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Cancel
+        )
+
+        self.buttons = {}
+
+        default_texts = {
+            QMessageBox.StandardButton.Ok: "确定",
+            QMessageBox.StandardButton.Yes: "确定",
+            QMessageBox.StandardButton.No: "取消",
+            QMessageBox.StandardButton.Cancel: "取消",
+        }
+
+        for standard_button in button_order:
+
+            if not buttons & standard_button:
+                continue
+
+            text_value = button_texts.get(
+                standard_button,
+                default_texts.get(
+                    standard_button,
+                    "确定"
+                )
+            )
+
+            button = QPushButton(text_value)
+            button.setFixedSize(88, 34)
+            button.setStyleSheet(
+                "text-align: center;"
+            )
+
+            is_primary = standard_button in (
+                QMessageBox.StandardButton.Ok,
+                QMessageBox.StandardButton.Yes
+            )
+
+            if is_primary:
+                button.setObjectName("primaryButton")
+            else:
+                button.setObjectName("secondaryButton")
+
+            button.clicked.connect(
+                lambda checked=False, value=standard_button:
+                self.finish(value)
+            )
+
+            self.buttons[standard_button] = button
+            button_layout.addWidget(button)
+
+        button_layout.addStretch()
+
+        content_layout.addLayout(button_layout)
+
+        # 默认按钮
+        if default_button in self.buttons:
+            self.buttons[default_button].setDefault(True)
+            self.buttons[default_button].setFocus()
+
+        elif self.buttons:
+            first_button = next(iter(self.buttons.values()))
+            first_button.setDefault(True)
+
+        self.setStyleSheet("""
+            QDialog {
+                background: transparent;
+                border: none;
+                font-family: "Microsoft YaHei";
+            }
+
+            QWidget#messageContent {
+                background-color: #ffffff;
+                border: 1px solid #e8edf3;
+                border-radius: 10px;
+            }
+
+            QPushButton {
+                border-radius: 5px;
+                font-family: "Microsoft YaHei";
+                font-size: 12px;
+                font-weight: 500;
+                text-align: center;
+            }
+
+            QPushButton#primaryButton {
+                background-color: #2563eb;
+                color: #ffffff;
+                border: 1px solid #2563eb;
+            }
+
+            QPushButton#primaryButton:hover {
+                background-color: #1d4ed8;
+                border-color: #1d4ed8;
+            }
+
+            QPushButton#primaryButton:pressed {
+                background-color: #1e40af;
+            }
+
+            QPushButton#secondaryButton {
+                background-color: #ffffff;
+                color: #475569;
+                border: 1px solid #dce3ec;
+            }
+
+            QPushButton#secondaryButton:hover {
+                background-color: #f1f5f9;
+                border-color: #cbd5e1;
+            }
+
+            QPushButton#secondaryButton:pressed {
+                background-color: #e2e8f0;
+            }
+        """)
+
+    def finish(self, button_result):
+
+        self.result_button = button_result
+        self.accept()
+
+    def closeEvent(self, event):
+
+        if self.result_button == QMessageBox.StandardButton.NoButton:
+            self.result_button = QMessageBox.StandardButton.No
+
+        super().closeEvent(event)
+
+    @staticmethod
+    def show_message(
+            parent,
+            title,
+            text,
+            icon,
+            buttons=None,
+            default_button=None,
+            button_texts=None
+    ):
+
+        dialog = StyledMessageBox(
+            parent,
+            title,
+            text,
+            icon,
+            buttons,
+            default_button,
+            button_texts
+        )
+
+        dialog.exec()
+
+        return dialog.result_button
+
+    @staticmethod
+    def information(parent, title, text):
+
+        return StyledMessageBox.show_message(
+            parent,
+            title,
+            text,
+            QMessageBox.Icon.Information
+        )
+
+    @staticmethod
+    def warning(parent, title, text):
+
+        return StyledMessageBox.show_message(
+            parent,
+            title,
+            text,
+            QMessageBox.Icon.Warning
+        )
+
+    @staticmethod
+    def critical(parent, title, text):
+
+        return StyledMessageBox.show_message(
+            parent,
+            title,
+            text,
+            QMessageBox.Icon.Critical
+        )
+
+    @staticmethod
+    def question(
+            parent,
+            title,
+            text,
+            yes_text="确定",
+            no_text="取消"
+    ):
+
+        return StyledMessageBox.show_message(
+            parent,
+            title,
+            text,
+            QMessageBox.Icon.Question,
+            QMessageBox.StandardButton.Yes |
+            QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+            {
+                QMessageBox.StandardButton.Yes: yes_text,
+                QMessageBox.StandardButton.No: no_text
+            }
+        )
 
 
 class ConfigItemDialog(QDialog):
@@ -60,6 +376,7 @@ class ConfigItemDialog(QDialog):
         self.command_edit = QLineEdit(command)
 
         if is_variant:
+
             self.command_edit.setPlaceholderText(
                 "例如：:app:assembleDevelopRelease"
             )
@@ -83,6 +400,7 @@ class ConfigItemDialog(QDialog):
             form.addRow("APK 目录", apk_layout)
 
         else:
+
             self.command_edit.setPlaceholderText(
                 "请输入要执行的命令"
             )
@@ -154,7 +472,7 @@ class ConfigItemDialog(QDialog):
         command = self.command_edit.text().strip()
 
         if not name:
-            QMessageBox.warning(
+            StyledMessageBox.warning(
                 self,
                 "提示",
                 "请输入名称"
@@ -162,7 +480,7 @@ class ConfigItemDialog(QDialog):
             return
 
         if not command:
-            QMessageBox.warning(
+            StyledMessageBox.warning(
                 self,
                 "提示",
                 "请输入任务或执行命令"
@@ -210,6 +528,7 @@ class AndroidBuildPage(QWidget):
         self.export_button = None
         self.import_button = None
         self.config_path_edit = None
+
         self.app_root = self.get_app_root()
 
         # 内置默认 JSON 所在目录
@@ -226,6 +545,9 @@ class AndroidBuildPage(QWidget):
         )
 
         self.config: dict[str, Any] = {}
+
+        self.config_loaded = False
+
         self.project_root = self.app_root
 
         self.current_variant = None
@@ -250,7 +572,22 @@ class AndroidBuildPage(QWidget):
 
         self.setup_style()
         self.setup_ui()
-        self.load_config()
+
+    # --------------------------------------------------
+    # 页面首次展示
+    # --------------------------------------------------
+
+    def showEvent(self, event):
+
+        super().showEvent(event)
+
+        if not self.config_loaded:
+            self.config_loaded = True
+
+            QTimer.singleShot(
+                0,
+                self.load_config
+            )
 
     # --------------------------------------------------
     # 路径
@@ -268,7 +605,7 @@ class AndroidBuildPage(QWidget):
     def get_resource_root():
 
         if getattr(sys, "frozen", False):
-            return Path(sys._MEIPASS)
+            return Path(str(sys._MEIPASS))
 
         return Path(__file__).resolve().parents[2]
 
@@ -678,13 +1015,51 @@ class AndroidBuildPage(QWidget):
             return json.load(file)
 
     # --------------------------------------------------
+    # 配置文件存在性检查
+    # --------------------------------------------------
+
+    def check_config_file_exists(self):
+
+        if self.config_path.is_file():
+            return True
+
+        # 清空内存中的旧配置
+        self.config = {}
+
+        # 清空项目目录显示
+        self.project_root = self.app_root
+        self.project_path_edit.clear()
+
+        # 刷新页面，移除旧的构建变体和快捷指令
+        self.refresh_task_buttons()
+
+        message = (
+            "外部配置文件不存在，已清空页面中的旧配置。\n\n"
+            f"配置文件位置：\n{self.config_path}\n\n"
+            "请点击「重新加载」恢复默认配置，"
+            "或重新导入配置文件。"
+        )
+
+        StyledMessageBox.warning(
+            self,
+            "配置文件不存在",
+            message
+        )
+
+        self.append_log(
+            f"配置文件不存在，已清空页面配置：{self.config_path}"
+        )
+
+        return False
+
+    # --------------------------------------------------
     # 配置加载
     # --------------------------------------------------
 
     def load_config(self):
 
         if self.process.state() != QProcess.ProcessState.NotRunning:
-            QMessageBox.warning(
+            StyledMessageBox.warning(
                 self,
                 "提示",
                 "当前有命令正在执行，暂时不能重新加载配置。"
@@ -693,7 +1068,6 @@ class AndroidBuildPage(QWidget):
 
         try:
 
-            # 优先加载外部配置
             if self.config_path.exists():
 
                 data = self.read_json_file(
@@ -710,7 +1084,6 @@ class AndroidBuildPage(QWidget):
 
             else:
 
-                # 外部配置不存在，读取内置默认配置
                 if not self.default_config_path.exists():
                     raise FileNotFoundError(
                         "未找到内置默认配置文件：\n"
@@ -726,13 +1099,12 @@ class AndroidBuildPage(QWidget):
 
                 self.config = data
 
-                # 自动导出一份到外部
                 if not self.save_config(show_message=False):
                     raise OSError(
                         "内置默认配置已加载，但导出到外部配置目录失败。"
                     )
 
-                QMessageBox.information(
+                StyledMessageBox.information(
                     self,
                     "初始化完成",
                     "首次运行已加载内置默认配置，"
@@ -755,7 +1127,7 @@ class AndroidBuildPage(QWidget):
                 TypeError
         ) as exc:
 
-            QMessageBox.critical(
+            StyledMessageBox.critical(
                 self,
                 "配置加载失败",
                 str(exc)
@@ -902,7 +1274,7 @@ class AndroidBuildPage(QWidget):
     def save_config(self, show_message=True):
 
         if self.process.state() != QProcess.ProcessState.NotRunning:
-            QMessageBox.warning(
+            StyledMessageBox.warning(
                 self,
                 "提示",
                 "命令执行期间不能保存配置。"
@@ -913,14 +1285,13 @@ class AndroidBuildPage(QWidget):
 
             self.validate_config(self.config)
 
-            # 始终只保存到外部配置文件
             self.write_json_file(
                 self.config,
                 self.config_path
             )
 
             if show_message:
-                QMessageBox.information(
+                StyledMessageBox.information(
                     self,
                     "保存成功",
                     "配置文件已保存。"
@@ -938,7 +1309,7 @@ class AndroidBuildPage(QWidget):
                 TypeError
         ) as exc:
 
-            QMessageBox.critical(
+            StyledMessageBox.critical(
                 self,
                 "保存失败",
                 str(exc)
@@ -981,7 +1352,7 @@ class AndroidBuildPage(QWidget):
     def import_config(self):
 
         if self.process.state() != QProcess.ProcessState.NotRunning:
-            QMessageBox.warning(
+            StyledMessageBox.warning(
                 self,
                 "提示",
                 "命令执行期间不能导入配置。"
@@ -1002,7 +1373,6 @@ class AndroidBuildPage(QWidget):
 
             import_path = Path(file_path)
 
-            # 先读取并校验，校验通过前不修改当前配置
             new_config = self.read_json_file(
                 import_path
             )
@@ -1016,23 +1386,22 @@ class AndroidBuildPage(QWidget):
                 TypeError
         ) as exc:
 
-            QMessageBox.critical(
+            StyledMessageBox.critical(
                 self,
                 "导入失败",
                 f"配置文件读取或校验失败：\n\n{exc}"
             )
             return
 
-        result = QMessageBox.question(
+        result = StyledMessageBox.question(
             self,
             "确认导入",
             "导入后将替换当前正在使用的外部配置。\n\n"
             "当前配置会先自动备份。\n\n"
             "内置默认 JSON 不会受到影响。\n\n"
             "确定继续吗？",
-            QMessageBox.StandardButton.Yes |
-            QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No
+            yes_text="确定导入",
+            no_text="取消"
         )
 
         if result != QMessageBox.StandardButton.Yes:
@@ -1042,48 +1411,52 @@ class AndroidBuildPage(QWidget):
 
         try:
 
+            # 先备份当前外部配置
             backup_path = self.backup_current_config()
 
+            # 替换当前配置
             self.config = new_config
 
+            # 保存新配置
             if not self.save_config(show_message=False):
                 self.config = old_config
+                self.refresh_task_buttons()
                 return
 
             self.update_project_path()
             self.refresh_task_buttons()
 
-            message = "外部配置导入成功。"
+            message = "配置导入成功。"
 
-            if backup_path:
+            if backup_path is not None:
                 message += (
                     f"\n\n原配置备份位置：\n{backup_path}"
                 )
 
-            QMessageBox.information(
+            StyledMessageBox.information(
                 self,
                 "导入成功",
                 message
             )
 
             self.append_log(
-                f"已导入外部配置：{import_path}"
+                "外部配置导入成功。"
             )
 
-        except (
-                OSError,
-                ValueError,
-                TypeError
-        ) as exc:
+        except OSError as exc:
 
             self.config = old_config
             self.update_project_path()
             self.refresh_task_buttons()
 
-            QMessageBox.critical(
+            StyledMessageBox.critical(
                 self,
                 "导入失败",
                 str(exc)
+            )
+
+            self.append_log(
+                f"配置导入失败：{exc}"
             )
 
     # --------------------------------------------------
@@ -1093,7 +1466,7 @@ class AndroidBuildPage(QWidget):
     def export_default_config(self):
 
         if not self.default_config_path.exists():
-            QMessageBox.critical(
+            StyledMessageBox.critical(
                 self,
                 "导出失败",
                 "未找到内置默认 JSON 文件：\n"
@@ -1115,13 +1488,12 @@ class AndroidBuildPage(QWidget):
 
         try:
 
-            # 直接复制内置默认文件，不使用当前外部配置
             shutil.copy2(
                 self.default_config_path,
                 export_path
             )
 
-            QMessageBox.information(
+            StyledMessageBox.information(
                 self,
                 "导出成功",
                 f"内置默认配置已导出：\n{export_path}"
@@ -1133,7 +1505,7 @@ class AndroidBuildPage(QWidget):
 
         except OSError as exc:
 
-            QMessageBox.critical(
+            StyledMessageBox.critical(
                 self,
                 "导出失败",
                 str(exc)
@@ -1377,21 +1749,36 @@ class AndroidBuildPage(QWidget):
         if not 0 <= index < len(variants):
             return
 
-        name = variants[index].get("name", "该构建变体")
+        name = variants[index].get(
+            "name",
+            "该构建变体"
+        )
 
-        result = QMessageBox.question(
+        result = StyledMessageBox.question(
             self,
             "确认删除",
-            f"确定删除「{name}」吗？"
+            f"确定删除「{name}」吗？",
+            yes_text="确定删除",
+            no_text="取消"
         )
 
         if result != QMessageBox.StandardButton.Yes:
             return
 
-        variants.pop(index)
+        deleted_item = variants.pop(index)
 
         self.refresh_task_buttons()
-        self.save_config(show_message=False)
+
+        if not self.save_config(show_message=False):
+            variants.insert(index, deleted_item)
+
+            self.refresh_task_buttons()
+
+            return
+
+        self.append_log(
+            f"已删除构建变体：{name}"
+        )
 
     # --------------------------------------------------
     # 快捷指令管理
@@ -1447,27 +1834,46 @@ class AndroidBuildPage(QWidget):
         if not 0 <= index < len(actions):
             return
 
-        name = actions[index].get("name", "该快捷指令")
+        name = actions[index].get(
+            "name",
+            "该快捷指令"
+        )
 
-        result = QMessageBox.question(
+        result = StyledMessageBox.question(
             self,
             "确认删除",
-            f"确定删除「{name}」吗？"
+            f"确定删除「{name}」吗？",
+            yes_text="确定删除",
+            no_text="取消"
         )
 
         if result != QMessageBox.StandardButton.Yes:
             return
 
-        actions.pop(index)
+        deleted_item = actions.pop(index)
 
         self.refresh_task_buttons()
-        self.save_config(show_message=False)
+
+        if not self.save_config(show_message=False):
+            actions.insert(index, deleted_item)
+
+            self.refresh_task_buttons()
+
+            return
+
+        self.append_log(
+            f"已删除快捷指令：{name}"
+        )
 
     # --------------------------------------------------
     # Gradle 执行
     # --------------------------------------------------
 
     def execute_gradle_task(self, index):
+
+        # 每次执行前检查外部配置文件
+        if not self.check_config_file_exists():
+            return
 
         variants = self.config.get("variants", [])
 
@@ -1499,6 +1905,10 @@ class AndroidBuildPage(QWidget):
         )
 
     def execute_quick_action(self, index):
+
+        # 每次执行前检查外部配置文件
+        if not self.check_config_file_exists():
+            return
 
         actions = self.config.get("quick_actions", [])
 
@@ -1597,14 +2007,12 @@ class AndroidBuildPage(QWidget):
 
     def read_process_output(self):
 
-        data = bytes(
-            self.process.readAllStandardOutput()
-        )
+        data = self.process.readAllStandardOutput().data()
 
         if not data:
             return
 
-        content = data.decode(
+        content = bytes(data).decode(
             "utf-8",
             errors="replace"
         )
@@ -1739,17 +2147,16 @@ class AndroidBuildPage(QWidget):
 
         if self.process.state() != QProcess.ProcessState.NotRunning:
 
-            result = QMessageBox.question(
+            result = StyledMessageBox.question(
                 self,
                 "确认退出",
-                "当前命令仍在执行，确定退出并终止任务吗？"
+                "当前命令仍在执行，确定退出并终止任务吗？",
+                yes_text="确定退出",
+                no_text="继续执行"
             )
 
             if result != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
-
-            self.process.kill()
-            self.process.waitForFinished(1500)
 
         event.accept()
