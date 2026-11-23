@@ -1068,10 +1068,10 @@ class AndroidBuildPage(QWidget):
         )
 
         message = (
-            "外部配置文件不存在，已清空页面中的旧配置。\n\n"
-            f"配置文件位置：\n{self.config_path}\n\n"
-            "请点击「重新加载」恢复默认配置，"
-            "或重新导入配置文件。"
+            "外部配置文件不存在\n已清空页面中的旧配置。\n\n"
+            f"配置文件位置\n{self.config_path}\n\n"
+            "请点击「重新加载」恢复默认配置\n"
+            "或重新导入配置文件"
         )
 
         # 延迟弹框，让 Qt 先完成旧控件销毁和页面重绘
@@ -1113,7 +1113,7 @@ class AndroidBuildPage(QWidget):
                 self.config = data
 
                 self.append_log(
-                    "外部配置文件加载成功。"
+                    "外部配置文件加载成功"
                 )
 
             else:
