@@ -23,16 +23,16 @@ class ClickableCard(QFrame):
         super().mousePressEvent(event)
 
 
-def create_card(name, desc, clickable=True):
+def create_card(icon, name, desc, icon_bg, clickable=True):
     card = ClickableCard(clickable)
-    card.setMinimumHeight(130)
+    card.setMinimumHeight(155)
     card.setObjectName("toolCard")
 
     card.setStyleSheet("""
         QFrame#toolCard {
             background-color: white;
             border: 1px solid #e5e8ef;
-            border-radius: 10px;
+            border-radius: 12px;
         }
 
         QFrame#toolCard:hover {
@@ -43,14 +43,37 @@ def create_card(name, desc, clickable=True):
         QFrame#toolCard {
             background-color: white;
             border: 1px solid #e5e8ef;
-            border-radius: 10px;
+            border-radius: 12px;
         }
     """)
 
     layout = QVBoxLayout(card)
-    layout.setContentsMargins(18, 18, 18, 18)
+    layout.setContentsMargins(20, 18, 20, 16)
+    layout.setSpacing(12)
 
+    # 顶部区域：图标 + 工具名称
+    header_layout = QHBoxLayout()
+    header_layout.setSpacing(12)
+    header_layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+
+    icon_label = QLabel(icon)
+    icon_label.setFixedSize(44, 44)
+    icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+    icon_label.setStyleSheet(f"""
+        background-color: {icon_bg};
+        border-radius: 10px;
+        font-size: 23px;
+        border: none;
+    """)
+
+    # 工具名称
     title = QLabel(name)
+    title.setAlignment(
+        Qt.AlignmentFlag.AlignVCenter |
+        Qt.AlignmentFlag.AlignLeft
+    )
+
     title.setStyleSheet("""
         font-size: 17px;
         font-weight: bold;
@@ -59,6 +82,13 @@ def create_card(name, desc, clickable=True):
         border: none;
     """)
 
+    header_layout.addWidget(icon_label)
+    header_layout.addWidget(title)
+    header_layout.addStretch()
+
+    layout.addLayout(header_layout)
+
+    # 工具描述
     description = QLabel(desc)
     description.setStyleSheet("""
         font-size: 12px;
@@ -67,9 +97,24 @@ def create_card(name, desc, clickable=True):
         border: none;
     """)
 
-    layout.addWidget(title)
     layout.addWidget(description)
-    layout.addStretch()
+
+    # 底部提示
+    footer_layout = QHBoxLayout()
+    footer_layout.addStretch()
+
+    if clickable:
+        hint = QLabel("点击进入 🟢")
+        hint.setStyleSheet("""
+            font-size: 11px;
+            font-weight: bold;
+            color: #7b9bc9;
+            background: transparent;
+            border: none;
+        """)
+        footer_layout.addWidget(hint)
+
+    layout.addLayout(footer_layout)
 
     return card
 
@@ -109,18 +154,36 @@ class HomePage(QWidget):
         grid.setSpacing(18)
 
         tools = [
-            ("网络", "IP 地址、MAC 地址、网络诊断", 1),
-            ("系统", "CPU、内存、磁盘信息", 2),
-            ("开发", "JSON、Base64、编码转换", 3),
-            ("文件", "图片压缩、文件处理", 4),
-            ("日常", "二维码、时间戳、实用计算", 5),
-            ("其他", "更多实用功能", None),
+            ("🌐", "网络", "IP 地址、MAC 地址、网络诊断",
+             "#e8f2ff", 1),
+
+            ("🖥️", "系统", "CPU、内存、磁盘信息",
+             "#e9f8ef", 2),
+
+            ("💻", "开发", "JSON、Base64、编码转换",
+             "#f1ebff", 3),
+
+            ("📁", "文件", "图片压缩、文件处理",
+             "#fff3e5", 4),
+
+            ("🧰", "日常", "二维码、时间戳、实用计算",
+             "#ffeef0", 5),
+
+            ("✨", "其他", "更多实用功能",
+             "#edf1f5", None),
         ]
 
-        for index, (name, desc, page_index) in enumerate(tools):
+        for index, (icon, name, desc, icon_bg, page_index) in enumerate(tools):
+
             clickable = page_index is not None
 
-            card = create_card(name, desc, clickable)
+            card = create_card(
+                icon,
+                name,
+                desc,
+                icon_bg,
+                clickable
+            )
 
             if clickable:
                 card.clicked.connect(
