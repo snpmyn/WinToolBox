@@ -461,11 +461,11 @@ class DiagnosticsPage(QWidget):
         input_layout.addWidget(stop_btn)
 
     @staticmethod
-    def _build_stats_grid(cards: list[StatCard]) -> QGridLayout:
+    def _build_stats_grid(cards: list[StatCard], columns: int = 3) -> QGridLayout:
         stats_layout = QGridLayout()
         stats_layout.setSpacing(12)
         for index, card in enumerate(cards):
-            stats_layout.addWidget(card, index // 3, index % 3)
+            stats_layout.addWidget(card, index // columns, index % columns)
         return stats_layout
 
     @staticmethod
@@ -575,7 +575,7 @@ class DiagnosticsPage(QWidget):
             self.tcp_closed,
             self.tcp_avg,
         ]
-        layout.addLayout(self._build_stats_grid(tcp_cards))
+        layout.addLayout(self._build_stats_grid(tcp_cards, columns=4))
 
         set_status(self.tcp_status, "等待检测", "default")
         self.tcp_result = self.create_result_card(

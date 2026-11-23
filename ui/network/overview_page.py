@@ -78,6 +78,7 @@ class NetworkWorker(QThread):
 
         current_adapter = None
         reading_dns = False
+        reading_ipv6 = False
 
         for line in output.splitlines():
 
@@ -89,13 +90,16 @@ class NetworkWorker(QThread):
                     "status": "已连接",
                     "mac": "无",
                     "ipv4": "未分配",
+                    "ipv6_list": [],
                     "subnet": "无",
                     "gateway": "无",
                     "dns_list": [],
-                    "dhcp": "未知"
+                    "dhcp": "未知",
+                    "dhcp_server": "无"
                 }
 
                 reading_dns = False
+                reading_ipv6 = False
                 continue
 
             if not current_adapter:
@@ -105,6 +109,7 @@ class NetworkWorker(QThread):
 
             if not stripped:
                 reading_dns = False
+                reading_ipv6 = False
                 continue
 
             info = adapters[current_adapter]
@@ -119,7 +124,15 @@ class NetworkWorker(QThread):
                     info["dns_list"].append(match.group(1))
                 continue
 
+            # IPv6 可能存在多行
+            if reading_ipv6 and ":" not in stripped:
+                ipv6_val = re.sub(r"\(.*?\)", "", stripped).strip()
+                if ipv6_val:
+                    info["ipv6_list"].append(ipv6_val)
+                continue
+
             reading_dns = False
+            reading_ipv6 = False
 
             if ":" not in stripped:
                 continue
@@ -140,6 +153,12 @@ class NetworkWorker(QThread):
                     r"\(.*?\)", "", value
                 ).strip()
 
+            elif "ipv6 地址" in key or "ipv6 address" in key or "本地链接 ipv6 地址" in key or "link-local ipv6 address" in key:
+                ipv6_val = re.sub(r"\(.*?\)", "", value).strip()
+                if ipv6_val and ipv6_val not in info["ipv6_list"]:
+                    info["ipv6_list"].append(ipv6_val)
+                reading_ipv6 = True
+
             elif "子网掩码" in key or "subnet mask" in key:
                 info["subnet"] = value
 
@@ -155,12 +174,21 @@ class NetworkWorker(QThread):
             elif "dhcp 已启用" in key or "dhcp enabled" in key:
                 info["dhcp"] = value
 
+            elif "dhcp 服务器" in key or "dhcp server" in key:
+                if value:
+                    info["dhcp_server"] = value
+
         for info in adapters.values():
             info["dns"] = (
                 ", ".join(info["dns_list"])
                 if info["dns_list"] else "无"
             )
+            info["ipv6"] = (
+                ", ".join(info["ipv6_list"])
+                if info["ipv6_list"] else "无"
+            )
             del info["dns_list"]
+            del info["ipv6_list"]
 
         return adapters
 
@@ -252,6 +280,8 @@ class OverviewPage(QWidget):
     def __init__(self):
         super().__init__()
 
+        self.copy_public_button = None
+        self.copy_adapter_button = None
         self.hostname_value = None
         self.field_values = None
         self.field_labels = None
@@ -330,9 +360,18 @@ class OverviewPage(QWidget):
         public_layout.setContentsMargins(20, 18, 20, 18)
         public_layout.setSpacing(15)
 
+        public_header = QHBoxLayout()
         public_title = QLabel("🌐  公网出口信息")
         public_title.setStyleSheet(self.section_title_style())
-        public_layout.addWidget(public_title)
+
+        self.copy_public_button = self.create_small_copy_button(
+            "复制公网", self.copy_public_info
+        )
+
+        public_header.addWidget(public_title)
+        public_header.addStretch()
+        public_header.addWidget(self.copy_public_button)
+        public_layout.addLayout(public_header)
 
         self.public_ip_value = self.create_value_label(19)
         self.public_location_value = self.create_value_label(13)
@@ -352,9 +391,18 @@ class OverviewPage(QWidget):
         adapter_layout.setContentsMargins(20, 18, 20, 18)
         adapter_layout.setSpacing(15)
 
+        adapter_header = QHBoxLayout()
         adapter_title = QLabel("🔌  本机网络适配器")
         adapter_title.setStyleSheet(self.section_title_style())
-        adapter_layout.addWidget(adapter_title)
+
+        self.copy_adapter_button = self.create_small_copy_button(
+            "复制网卡", self.copy_adapter_info
+        )
+
+        adapter_header.addWidget(adapter_title)
+        adapter_header.addStretch()
+        adapter_header.addWidget(self.copy_adapter_button)
+        adapter_layout.addLayout(adapter_header)
 
         # 下拉框外层容器，负责绘制边框
         combo_container = QFrame()
@@ -404,10 +452,12 @@ class OverviewPage(QWidget):
             "status": "网卡状态",
             "mac": "物理地址",
             "ipv4": "IPv4 地址",
+            "ipv6": "IPv6 地址",
             "subnet": "子网掩码",
             "gateway": "默认网关",
             "dns": "DNS 服务器",
-            "dhcp": "DHCP 状态"
+            "dhcp": "DHCP 状态",
+            "dhcp_server": "DHCP 服务器"
         }
 
         self.field_values = {}
@@ -417,10 +467,12 @@ class OverviewPage(QWidget):
             ("status", 0, 1),
             ("mac", 1, 0),
             ("ipv4", 1, 1),
-            ("subnet", 2, 0),
-            ("gateway", 2, 1),
-            ("dns", 3, 0),
-            ("dhcp", 3, 1)
+            ("ipv6", 2, 0),
+            ("subnet", 2, 1),
+            ("gateway", 3, 0),
+            ("dns", 3, 1),
+            ("dhcp", 4, 0),
+            ("dhcp_server", 4, 1)
         ]
 
         for key, row, column in fields:
@@ -557,6 +609,27 @@ class OverviewPage(QWidget):
         """)
         return card
 
+    # 创建卡片右上角小复制按钮
+    @staticmethod
+    def create_small_copy_button(text, callback):
+        button = QPushButton(text)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.clicked.connect(callback)
+        button.setStyleSheet("""
+            QPushButton {
+                background-color: #f7f9fc;
+                color: #475569;
+                border: 1px solid #e5e8ef;
+                border-radius: 5px;
+                padding: 4px 10px;
+                font-size: 12px;
+            }
+            QPushButton:hover {
+                background-color: #eef2f7;
+            }
+        """)
+        return button
+
     # 创建标题样式
     @staticmethod
     def section_title_style():
@@ -689,15 +762,15 @@ class OverviewPage(QWidget):
 
         if not info:
             for key in (
-                    "status", "mac", "ipv4", "subnet",
-                    "gateway", "dns", "dhcp"
+                    "status", "mac", "ipv4", "ipv6", "subnet",
+                    "gateway", "dns", "dhcp", "dhcp_server"
             ):
                 self.field_values[key].setText("--")
             return
 
         for key in (
-                "status", "mac", "ipv4", "subnet",
-                "gateway", "dns", "dhcp"
+                "status", "mac", "ipv4", "ipv6", "subnet",
+                "gateway", "dns", "dhcp", "dhcp_server"
         ):
             self.field_values[key].setText(
                 info.get(key, "--")
@@ -707,6 +780,30 @@ class OverviewPage(QWidget):
     def on_refresh_finished(self):
         self.refresh_button.setEnabled(True)
         self.refresh_button.setText("刷新全部信息")
+
+    # 复制公网出口信息
+    def copy_public_info(self):
+        lines = [
+            "[公网出口信息]",
+            f"公网 IP：{self.public_ip_value.text()}",
+            f"归属地 / ISP：{self.public_location_value.text()}"
+        ]
+
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setText("\n".join(lines))
+
+        self.status_label.setText("公网出口信息已复制到剪贴板")
+
+    # 复制当前选中网卡信息
+    def copy_adapter_info(self):
+        lines = [f"[本机网卡：{self.adapter_combo.currentText()}]"]
+        for key, label in self.field_labels.items():
+            lines.append(f"{label}：{self.field_values[key].text()}")
+
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setText("\n".join(lines))
+
+        self.status_label.setText("当前网卡信息已复制到剪贴板")
 
     # 一键复制报告
     def copy_report(self):
