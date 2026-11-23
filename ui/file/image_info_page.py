@@ -5,7 +5,7 @@ from fractions import Fraction
 from typing import Any
 
 from PIL import Image, ExifTags
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QUrl, QTimer
 from PySide6.QtGui import QPixmap, QDesktopServices
 from PySide6.QtWidgets import (
     QWidget,
@@ -89,6 +89,12 @@ class ImageInfoPage(QWidget):
                 border-color: #bfdbfe;
             }
 
+            QPushButton:disabled {
+                background-color: #f8fafc;
+                color: #94a3b8;
+                border-color: #e2e8f0;
+            }
+
             QScrollArea {
                 background: transparent;
                 border: none;
@@ -144,6 +150,21 @@ class ImageInfoPage(QWidget):
         header_layout.addStretch()
 
         self.choose_button = QPushButton("＋ 选择图片")
+        self.choose_button.setStyleSheet("""
+            QPushButton {
+                background-color: #f59e0b;
+                color: white;
+                border: 1px solid #f59e0b;
+                border-radius: 6px;
+                padding: 7px 13px;
+                font-size: 12px;
+            }
+
+            QPushButton:hover {
+                background-color: #d97706;
+                border-color: #d97706;
+            }
+        """)
         self.choose_button.clicked.connect(self.choose_image)
 
         header_layout.addWidget(self.choose_button)
@@ -195,7 +216,7 @@ class ImageInfoPage(QWidget):
         self.file_name_label.setStyleSheet("""
             font-size: 13px;
             font-weight: bold;
-            color: #334155;
+            color: #ef4444;
         """)
 
         preview_layout.addWidget(self.file_name_label)
@@ -212,11 +233,59 @@ class ImageInfoPage(QWidget):
         path_button_layout = QHBoxLayout()
         path_button_layout.setSpacing(8)
 
+        # 打开原图按钮
         self.open_button = QPushButton("打开原图")
+        self.open_button.setStyleSheet("""
+            QPushButton {
+                background-color: #2563eb;
+                color: white;
+                border: 1px solid #2563eb;
+                border-radius: 6px;
+                padding: 8px 22px;
+                font-size: 12px;
+                font-weight: bold;
+                text-align: center;
+            }
+
+            QPushButton:hover {
+                background-color: #1d4ed8;
+                border-color: #1d4ed8;
+            }
+
+            QPushButton:disabled {
+                background-color: #93c5fd;
+                border-color: #93c5fd;
+                color: white;
+            }
+        """)
         self.open_button.clicked.connect(self.open_image)
         self.open_button.setEnabled(False)
 
+        # 复制路径按钮
         self.copy_path_button = QPushButton("复制路径")
+        self.copy_path_button.setStyleSheet("""
+            QPushButton {
+                background-color: #2563eb;
+                color: white;
+                border: 1px solid #2563eb;
+                border-radius: 6px;
+                padding: 8px 22px;
+                font-size: 12px;
+                font-weight: bold;
+                text-align: center;
+            }
+
+            QPushButton:hover {
+                background-color: #1d4ed8;
+                border-color: #1d4ed8;
+            }
+
+            QPushButton:disabled {
+                background-color: #93c5fd;
+                border-color: #93c5fd;
+                color: white;
+            }
+        """)
         self.copy_path_button.clicked.connect(self.copy_path)
         self.copy_path_button.setEnabled(False)
 
@@ -318,6 +387,11 @@ class ImageInfoPage(QWidget):
             self.file_name_label.setText(
                 os.path.basename(path)
             )
+            self.file_name_label.setStyleSheet("""
+                font-size: 13px;
+                font-weight: bold;
+                color: #334155;
+            """)
 
             self.file_path_label.setText(path)
 
@@ -389,8 +463,16 @@ class ImageInfoPage(QWidget):
                 ("宽高比例", f"{ratio.numerator}:{ratio.denominator}"),
                 ("色彩模式", mode),
                 ("色彩通道", str(len(image.getbands()))),
-                ("透明通道", "有" if "A" in image.getbands() or "transparency" in image.info else "无"),
-                ("DPI", self.format_dpi(dpi) if isinstance(dpi, (tuple, list)) else "未知"),
+                (
+                    "透明通道",
+                    "有" if "A" in image.getbands() or "transparency" in image.info else "无"
+                ),
+                (
+                    "DPI",
+                    self.format_dpi(dpi)
+                    if isinstance(dpi, (tuple, list))
+                    else "未知"
+                ),
             ])
 
             # EXIF 信息
@@ -498,11 +580,19 @@ class ImageInfoPage(QWidget):
                 loop = image.info.get("loop")
 
                 other_data.append(
-                    ("当前帧间隔", f"{duration} ms" if duration is not None else "未知")
+                    (
+                        "当前帧间隔",
+                        f"{duration} ms" if duration is not None else "未知"
+                    )
                 )
 
                 other_data.append(
-                    ("循环次数", "无限循环" if loop == 0 else str(loop) if loop is not None else "未知")
+                    (
+                        "循环次数",
+                        "无限循环"
+                        if loop == 0
+                        else str(loop) if loop is not None else "未知"
+                    )
                 )
 
             self.add_section("其他信息", other_data)
@@ -605,10 +695,18 @@ class ImageInfoPage(QWidget):
     # 复制图片路径
     def copy_path(self):
 
-        if self.image_path:
-            QApplication.clipboard().setText(
-                self.image_path
-            )
+        if not self.image_path:
+            return
+
+        QApplication.clipboard().setText(self.image_path)
+
+        self.copy_path_button.setText("复制成功")
+
+        QTimer.singleShot(
+            1500,
+            lambda: self.copy_path_button.setText("复制路径")
+            if self.copy_path_button else None
+        )
 
     # 格式化文件大小
     @staticmethod
@@ -627,13 +725,17 @@ class ImageInfoPage(QWidget):
 
     # 格式化 DPI
     @staticmethod
-    def format_dpi(dpi):
+    def format_dpi(dpi: Sequence[Any] | None):
 
         if not dpi:
             return "无"
 
         try:
-            return f"{dpi[0]:.2f} × {dpi[1]:.2f}"
+            if len(dpi) < 2:
+                return str(dpi)
+
+            return f"{float(dpi[0]):.2f} × {float(dpi[1]):.2f}"
+
         except (TypeError, ValueError, IndexError):
             return str(dpi)
 
@@ -682,7 +784,10 @@ class ImageInfoPage(QWidget):
             result = degrees + minutes / 60 + seconds / 3600
 
             if isinstance(direction, bytes):
-                direction = direction.decode("ascii", errors="ignore")
+                direction = direction.decode(
+                    "ascii",
+                    errors="ignore"
+                )
 
             if direction in ("S", "W"):
                 result = -result
