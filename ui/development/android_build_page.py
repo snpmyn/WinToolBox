@@ -1033,6 +1033,11 @@ class AndroidBuildPage(QWidget):
         # 刷新页面，移除旧的构建变体和快捷指令
         self.refresh_task_buttons()
 
+        # 记录日志
+        self.append_log(
+            f"配置文件不存在，已清空页面配置：{self.config_path}"
+        )
+
         message = (
             "外部配置文件不存在，已清空页面中的旧配置。\n\n"
             f"配置文件位置：\n{self.config_path}\n\n"
@@ -1040,14 +1045,14 @@ class AndroidBuildPage(QWidget):
             "或重新导入配置文件。"
         )
 
-        StyledMessageBox.warning(
-            self,
-            "配置文件不存在",
-            message
-        )
-
-        self.append_log(
-            f"配置文件不存在，已清空页面配置：{self.config_path}"
+        # 延迟弹框，让 Qt 先完成旧控件销毁和页面重绘
+        QTimer.singleShot(
+            0,
+            lambda: StyledMessageBox.warning(
+                self,
+                "配置文件不存在",
+                message
+            )
         )
 
         return False
@@ -1556,6 +1561,13 @@ class AndroidBuildPage(QWidget):
             widget = item.widget()
 
             if widget is not None:
+                # 先隐藏控件，避免销毁前继续参与页面绘制
+                widget.hide()
+
+                # 解除父子关系
+                widget.setParent(None)
+
+                # 延迟销毁控件
                 widget.deleteLater()
 
             child_layout = item.layout()
