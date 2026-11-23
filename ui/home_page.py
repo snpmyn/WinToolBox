@@ -1,15 +1,46 @@
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QLabel, QGridLayout,
     QFrame, QHBoxLayout
 )
 
 
-def create_card(name, desc):
-    card = QFrame()
+class ClickableCard(QFrame):
+    clicked = Signal()
+
+    def __init__(self, clickable=True):
+        super().__init__()
+
+        self.clickable = clickable
+
+        if clickable:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def mousePressEvent(self, event):
+        if self.clickable and event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+
+        super().mousePressEvent(event)
+
+
+def create_card(name, desc, clickable=True):
+    card = ClickableCard(clickable)
     card.setMinimumHeight(130)
+    card.setObjectName("toolCard")
 
     card.setStyleSheet("""
-        QFrame {
+        QFrame#toolCard {
+            background-color: white;
+            border: 1px solid #e5e8ef;
+            border-radius: 10px;
+        }
+
+        QFrame#toolCard:hover {
+            background-color: #f8faff;
+            border: 1px solid #93b4ed;
+        }
+    """ if clickable else """
+        QFrame#toolCard {
             background-color: white;
             border: 1px solid #e5e8ef;
             border-radius: 10px;
@@ -24,6 +55,7 @@ def create_card(name, desc):
         font-size: 17px;
         font-weight: bold;
         color: #273449;
+        background: transparent;
         border: none;
     """)
 
@@ -31,6 +63,7 @@ def create_card(name, desc):
     description.setStyleSheet("""
         font-size: 12px;
         color: #8992a2;
+        background: transparent;
         border: none;
     """)
 
@@ -42,6 +75,8 @@ def create_card(name, desc):
 
 
 class HomePage(QWidget):
+    # 请求切换页面，参数为 QStackedWidget 页面索引
+    page_requested = Signal(int)
 
     def __init__(self):
         super().__init__()
@@ -74,16 +109,24 @@ class HomePage(QWidget):
         grid.setSpacing(18)
 
         tools = [
-            ("网络", "IP 地址、MAC 地址、网络诊断"),
-            ("系统", "CPU、内存、磁盘信息"),
-            ("开发", "JSON、Base64、编码转换"),
-            ("文件", "图片压缩、文件处理"),
-            ("日常", "二维码、时间戳、实用计算"),
-            ("其他", "更多实用功能"),
+            ("网络", "IP 地址、MAC 地址、网络诊断", 1),
+            ("系统", "CPU、内存、磁盘信息", 2),
+            ("开发", "JSON、Base64、编码转换", 3),
+            ("文件", "图片压缩、文件处理", 4),
+            ("日常", "二维码、时间戳、实用计算", 5),
+            ("其他", "更多实用功能", None),
         ]
 
-        for index, (name, desc) in enumerate(tools):
-            card = create_card(name, desc)
+        for index, (name, desc, page_index) in enumerate(tools):
+            clickable = page_index is not None
+
+            card = create_card(name, desc, clickable)
+
+            if clickable:
+                card.clicked.connect(
+                    lambda i=page_index: self.page_requested.emit(i)
+                )
+
             grid.addWidget(card, index // 3, index % 3)
 
         layout.addLayout(grid)
@@ -92,6 +135,7 @@ class HomePage(QWidget):
         # 作者信息卡片
         author_card = QFrame()
         author_card.setMinimumHeight(100)
+        author_card.setObjectName("authorCard")
 
         author_card.setStyleSheet("""
             QFrame#authorCard {
@@ -100,7 +144,6 @@ class HomePage(QWidget):
                 border-radius: 10px;
             }
         """)
-        author_card.setObjectName("authorCard")
 
         author_layout = QHBoxLayout(author_card)
         author_layout.setContentsMargins(22, 16, 22, 16)

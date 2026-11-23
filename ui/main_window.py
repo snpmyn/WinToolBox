@@ -25,6 +25,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
 
+        self.home_page = None
         self.stack = None
         self.version_label = None
         self.button_group = None
@@ -232,7 +233,9 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
 
         # 首页
-        self.stack.addWidget(HomePage())
+        self.home_page = HomePage()
+        self.home_page.page_requested.connect(self.switch_page)
+        self.stack.addWidget(self.home_page)
 
         # 网络工具
         self.stack.addWidget(NetworkPage())
