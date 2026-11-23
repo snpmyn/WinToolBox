@@ -1,6 +1,8 @@
 import re
 import time
 
+from PySide6.QtCore import Qt, QPoint
+from PySide6.QtGui import QPainter, QPolygon, QColor
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
@@ -13,6 +15,40 @@ from PySide6.QtWidgets import (
     QComboBox,
     QLineEdit,
 )
+
+
+class ArrowComboBox(QComboBox):
+    """带自定义向下箭头的下拉框"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        # 隐藏下拉列表右侧滚动条
+        self.view().setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        # 绘制向下三角箭头
+        center_x = self.width() - 15
+        center_y = self.height() // 2
+
+        arrow = QPolygon([
+            QPoint(center_x - 5, center_y - 2),
+            QPoint(center_x + 5, center_y - 2),
+            QPoint(center_x, center_y + 4),
+        ])
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#64748b"))
+        painter.drawPolygon(arrow)
+
+        painter.end()
 
 
 class RegexToolPage(QWidget):
@@ -136,6 +172,7 @@ class RegexToolPage(QWidget):
                 border: 1px solid #dce3ec;
                 border-radius: 5px;
                 padding: 6px 10px;
+                padding-right: 30px;
                 color: #475569;
                 min-width: 120px;
             }
@@ -145,8 +182,16 @@ class RegexToolPage(QWidget):
             }
 
             QComboBox::drop-down {
+                subcontrol-origin: padding;
+                subcontrol-position: top right;
                 border: none;
                 width: 25px;
+            }
+
+            QComboBox::down-arrow {
+                image: none;
+                width: 0px;
+                height: 0px;
             }
 
             QLineEdit {
@@ -234,7 +279,8 @@ class RegexToolPage(QWidget):
 
         pattern_layout.addWidget(template_title)
 
-        self.template_combo = QComboBox()
+        # 使用自定义箭头下拉框
+        self.template_combo = ArrowComboBox()
         self.template_combo.addItem("请选择常用模板")
 
         for name in self.regex_templates:
@@ -593,9 +639,7 @@ class RegexToolPage(QWidget):
         output = self.regex_output.toPlainText()
 
         if not output:
-            self.msg_label.setText(
-                "输出区当前没有可复制的内容"
-            )
+            self.msg_label.setText("输出区当前没有可复制的内容")
             return
 
         QApplication.clipboard().setText(output)
