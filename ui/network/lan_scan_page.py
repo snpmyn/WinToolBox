@@ -956,7 +956,7 @@ class LanScanPage(QWidget):
                 self.update_network_info()
 
                 self.refresh_status_label.setText(
-                    f"刷新完成，共发现 {len(self.interfaces)} 个可用网卡"
+                    f"刷新完成 🟢 共发现 {len(self.interfaces)} 个可用网卡"
                 )
 
                 self.refresh_status_label.setStyleSheet("""
@@ -971,7 +971,7 @@ class LanScanPage(QWidget):
                 )
 
                 self.refresh_status_label.setText(
-                    "刷新完成，没有发现可用网卡"
+                    "刷新完成 🟢 没有发现可用网卡"
                 )
 
                 self.refresh_status_label.setStyleSheet("""

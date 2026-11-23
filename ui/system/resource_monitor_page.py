@@ -79,8 +79,9 @@ class ResourceMonitorPage(QWidget):
         self.disk_usage_label = None
         self.disk_detail_label = None
 
-        self.cpu_core_label = None
-        self.cpu_frequency_label = None
+        self.cpu_core_value_label = None
+        self.cpu_logical_value_label = None
+        self.cpu_frequency_value_label = None
 
         self.disk_info_layout = None
 
@@ -260,17 +261,57 @@ class ResourceMonitorPage(QWidget):
         cpu_detail_layout = QHBoxLayout()
         cpu_detail_layout.setSpacing(20)
 
-        self.cpu_core_label = create_info_label("物理核心数：--")
+        # 物理核心数：名称灰色，数值单独设置颜色
+        core_layout = QHBoxLayout()
+        core_layout.setSpacing(4)
 
-        logical_label = create_info_label(
-            f"逻辑处理器：{psutil.cpu_count(logical=True) or '--'}"
-        )
+        core_name_label = create_info_label("物理核心数")
+        self.cpu_core_value_label = QLabel("--")
+        self.cpu_core_value_label.setStyleSheet("""
+            font-size: 12px;
+            color: #94a3b8;
+            background: transparent;
+            border: none;
+        """)
 
-        self.cpu_frequency_label = create_info_label("当前频率：--")
+        core_layout.addWidget(core_name_label)
+        core_layout.addWidget(self.cpu_core_value_label)
 
-        cpu_detail_layout.addWidget(self.cpu_core_label)
-        cpu_detail_layout.addWidget(logical_label)
-        cpu_detail_layout.addWidget(self.cpu_frequency_label)
+        # 逻辑处理器：名称灰色，数值单独设置颜色
+        logical_layout = QHBoxLayout()
+        logical_layout.setSpacing(4)
+
+        logical_name_label = create_info_label("逻辑处理器")
+        self.cpu_logical_value_label = QLabel("--")
+        self.cpu_logical_value_label.setStyleSheet("""
+            font-size: 12px;
+            color: #94a3b8;
+            background: transparent;
+            border: none;
+        """)
+
+        logical_layout.addWidget(logical_name_label)
+        logical_layout.addWidget(self.cpu_logical_value_label)
+
+        # 当前频率：名称灰色，数值单独设置颜色
+        frequency_layout = QHBoxLayout()
+        frequency_layout.setSpacing(4)
+
+        frequency_name_label = create_info_label("当前频率")
+        self.cpu_frequency_value_label = QLabel("--")
+        self.cpu_frequency_value_label.setStyleSheet("""
+            font-size: 12px;
+            color: #94a3b8;
+            background: transparent;
+            border: none;
+        """)
+
+        frequency_layout.addWidget(frequency_name_label)
+        frequency_layout.addWidget(self.cpu_frequency_value_label)
+
+        cpu_detail_layout.addLayout(core_layout)
+        cpu_detail_layout.addLayout(logical_layout)
+        cpu_detail_layout.addLayout(frequency_layout)
         cpu_detail_layout.addStretch()
 
         cpu_info_layout.addLayout(cpu_detail_layout)
@@ -312,6 +353,25 @@ class ResourceMonitorPage(QWidget):
         self.refresh_status_label.setText(text)
 
         self.refresh_status_label.setStyleSheet(f"""
+            font-size: 12px;
+            color: {color};
+            background: transparent;
+            border: none;
+        """)
+
+    # 设置右侧 CPU 数值颜色
+    @staticmethod
+    def set_cpu_value_style(label, status):
+
+        colors = {
+            "gray": "#94a3b8",
+            "blue": "#2563eb",
+            "red": "#ef4444"
+        }
+
+        color = colors.get(status, "#94a3b8")
+
+        label.setStyleSheet(f"""
             font-size: 12px;
             color: {color};
             background: transparent;
@@ -527,24 +587,78 @@ class ResourceMonitorPage(QWidget):
                 f"{psutil.cpu_count(logical=True) or 0} 个逻辑处理器"
             )
 
+            # 物理核心数
             physical_count = psutil.cpu_count(logical=False)
 
-            self.cpu_core_label.setText(
-                f"物理核心数：{physical_count or '--'}"
-            )
-
-            frequency = psutil.cpu_freq()
-
-            if frequency:
-                self.cpu_frequency_label.setText(
-                    f"当前频率：{frequency.current:.0f} MHz"
+            if physical_count is not None:
+                self.cpu_core_value_label.setText(str(physical_count))
+                self.set_cpu_value_style(
+                    self.cpu_core_value_label,
+                    "blue"
                 )
             else:
-                self.cpu_frequency_label.setText("当前频率：暂不可用")
+                self.cpu_core_value_label.setText("暂不可用")
+                self.set_cpu_value_style(
+                    self.cpu_core_value_label,
+                    "red"
+                )
+
+            # 逻辑处理器
+            logical_count = psutil.cpu_count(logical=True)
+
+            if logical_count is not None:
+                self.cpu_logical_value_label.setText(str(logical_count))
+                self.set_cpu_value_style(
+                    self.cpu_logical_value_label,
+                    "blue"
+                )
+            else:
+                self.cpu_logical_value_label.setText("暂不可用")
+                self.set_cpu_value_style(
+                    self.cpu_logical_value_label,
+                    "red"
+                )
+
+            # 当前频率
+            frequency = psutil.cpu_freq()
+
+            if frequency and frequency.current is not None:
+                self.cpu_frequency_value_label.setText(
+                    f"{frequency.current:.0f} MHz"
+                )
+                self.set_cpu_value_style(
+                    self.cpu_frequency_value_label,
+                    "blue"
+                )
+            else:
+                self.cpu_frequency_value_label.setText("暂不可用")
+                self.set_cpu_value_style(
+                    self.cpu_frequency_value_label,
+                    "red"
+                )
 
         except (OSError, RuntimeError, ValueError):
+
             self.cpu_usage_label.setText("--")
             self.cpu_detail_label.setText("CPU 信息获取失败")
+
+            # 只将右侧三个数值设置为红色
+            self.cpu_core_value_label.setText("暂不可用")
+            self.cpu_logical_value_label.setText("暂不可用")
+            self.cpu_frequency_value_label.setText("暂不可用")
+
+            self.set_cpu_value_style(
+                self.cpu_core_value_label,
+                "red"
+            )
+            self.set_cpu_value_style(
+                self.cpu_logical_value_label,
+                "red"
+            )
+            self.set_cpu_value_style(
+                self.cpu_frequency_value_label,
+                "red"
+            )
 
     # 刷新内存
     def refresh_memory(self):
