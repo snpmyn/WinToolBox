@@ -1,4 +1,5 @@
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QPainter, QColor
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QLabel, QGridLayout,
     QFrame, QHBoxLayout
@@ -21,6 +22,21 @@ class ClickableCard(QFrame):
             self.clicked.emit()
 
         super().mousePressEvent(event)
+
+
+# 绿色状态圆点
+class StatusDot(QWidget):
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(10, 10)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#22c55e"))
+        painter.drawEllipse(1, 1, 8, 8)
 
 
 def create_card(icon, name, desc, icon_bg, clickable=True):
@@ -102,9 +118,10 @@ def create_card(icon, name, desc, icon_bg, clickable=True):
     # 底部提示
     footer_layout = QHBoxLayout()
     footer_layout.addStretch()
+    footer_layout.setSpacing(5)
 
     if clickable:
-        hint = QLabel("点击进入 🟢")
+        hint = QLabel("点击进入")
         hint.setStyleSheet("""
             font-size: 11px;
             font-weight: bold;
@@ -112,7 +129,11 @@ def create_card(icon, name, desc, icon_bg, clickable=True):
             background: transparent;
             border: none;
         """)
+
+        dot = StatusDot()
+
         footer_layout.addWidget(hint)
+        footer_layout.addWidget(dot)
 
     layout.addLayout(footer_layout)
 
@@ -154,23 +175,20 @@ class HomePage(QWidget):
         grid.setSpacing(18)
 
         tools = [
-            ("🌐", "网络", "IP 地址、MAC 地址、网络诊断",
+            ("🌐", "网络", "实用网络工具与网络辅助功能",
              "#e8f2ff", 1),
 
-            ("🖥️", "系统", "CPU、内存、磁盘信息",
+            ("🖥️", "系统", "系统信息查看与系统辅助工具",
              "#e9f8ef", 2),
 
-            ("💻", "开发", "JSON、Base64、编码转换",
+            ("💻", "开发", "开发辅助工具与常用编码处理",
              "#f1ebff", 3),
 
-            ("📁", "文件", "图片压缩、文件处理",
+            ("📁", "文件", "文件管理与常用文件处理工具",
              "#fff3e5", 4),
 
-            ("🧰", "日常", "二维码、时间戳、实用计算",
+            ("🧰", "日常", "日常使用工具与便捷辅助功能",
              "#ffeef0", 5),
-
-            ("✨", "其他", "更多实用功能",
-             "#edf1f5", None),
         ]
 
         for index, (icon, name, desc, icon_bg, page_index) in enumerate(tools):
