@@ -3,3 +3,7 @@
 ## 依赖
 
 pip install -r requirements.txt
+
+## 注解
+
+* noinspection DuplicatedCode
