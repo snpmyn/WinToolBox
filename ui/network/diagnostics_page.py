@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QTabWidget,
     QVBoxLayout,
     QWidget,
+    QSizePolicy,
 )
 
 
@@ -45,7 +46,9 @@ class PingWorker(QThread):
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     timeout=3,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    creationflags=getattr(
+                        subprocess, "CREATE_NO_WINDOW", 0
+                    ),
                 )
 
                 output = process.stdout.decode("gbk", errors="replace")
@@ -54,7 +57,9 @@ class PingWorker(QThread):
                     if line.strip():
                         self.output_received.emit(line)
 
-                success = bool(re.search(r"TTL\s*=", output, re.IGNORECASE))
+                success = bool(
+                    re.search(r"TTL\s*=", output, re.IGNORECASE)
+                )
                 latency: Optional[int] = None
 
                 if success:
@@ -63,6 +68,7 @@ class PingWorker(QThread):
                         output,
                         re.IGNORECASE,
                     )
+
                     if match:
                         latency = int(match.group(1))
                     elif re.search(
@@ -91,7 +97,12 @@ class TcpWorker(QThread):
     output_received = Signal(str)
     result_received = Signal(bool, object)
 
-    def __init__(self, host: str, ports: list[int], timeout: int) -> None:
+    def __init__(
+            self,
+            host: str,
+            ports: list[int],
+            timeout: int,
+    ) -> None:
         super().__init__()
         self.host = host
         self.ports = ports
@@ -105,23 +116,36 @@ class TcpWorker(QThread):
             start_time = time.perf_counter()
 
             try:
-                with socket.create_connection((self.host, port), timeout=self.timeout):
-                    elapsed = (time.perf_counter() - start_time) * 1000
+                with socket.create_connection(
+                        (self.host, port),
+                        timeout=self.timeout,
+                ):
+                    elapsed = (
+                                      time.perf_counter() - start_time
+                              ) * 1000
+
                     self.output_received.emit(
-                        f"[开放] {self.host}:{port} 连接成功，耗时 {elapsed:.1f} ms"
+                        f"[开放] {self.host}:{port} "
+                        f"连接成功，耗时 {elapsed:.1f} ms"
                     )
                     self.result_received.emit(True, elapsed)
 
             except socket.timeout:
-                self.output_received.emit(f"[超时] {self.host}:{port} 连接超时")
+                self.output_received.emit(
+                    f"[超时] {self.host}:{port} 连接超时"
+                )
                 self.result_received.emit(False, None)
 
             except ConnectionRefusedError:
-                self.output_received.emit(f"[关闭] {self.host}:{port} 连接被拒绝")
+                self.output_received.emit(
+                    f"[关闭] {self.host}:{port} 连接被拒绝"
+                )
                 self.result_received.emit(False, None)
 
             except OSError as exc:
-                self.output_received.emit(f"[失败] {self.host}:{port} {exc}")
+                self.output_received.emit(
+                    f"[失败] {self.host}:{port} {exc}"
+                )
                 self.result_received.emit(False, None)
 
 
@@ -147,7 +171,11 @@ def input_style() -> str:
     """
 
 
-def set_status(label: QLabel, text: str, status: str = "default") -> None:
+def set_status(
+        label: QLabel,
+        text: str,
+        status: str = "default",
+) -> None:
     styles = {
         "default": ("#8490a3", "#f1f3f6"),
         "running": ("#3478f6", "#edf4ff"),
@@ -213,6 +241,10 @@ def create_section_title(text: str) -> QLabel:
 
 def create_card() -> QFrame:
     card = QFrame()
+    card.setSizePolicy(
+        QSizePolicy.Policy.Expanding,
+        QSizePolicy.Policy.Expanding,
+    )
     card.setStyleSheet("""
         QFrame {
             background-color: white;
@@ -224,8 +256,10 @@ def create_card() -> QFrame:
 
 
 class StatCard(QFrame):
+
     def __init__(self, title: str, value: str) -> None:
         super().__init__()
+
         self.setStyleSheet("""
             QFrame {
                 background-color: white;
@@ -298,6 +332,7 @@ def create_page_layout(page: QWidget) -> QVBoxLayout:
 
 
 class DiagnosticsPage(QWidget):
+
     def __init__(self) -> None:
         super().__init__()
 
@@ -320,12 +355,14 @@ class DiagnosticsPage(QWidget):
         self.ping_count = QSpinBox()
         self.ping_start = create_primary_button("开始检测")
         self.ping_stop = create_secondary_button("停止")
+
         self.ping_sent = StatCard("发送次数", "0")
         self.ping_received = StatCard("接收次数", "0")
         self.ping_loss = StatCard("丢包率", "0%")
         self.ping_avg = StatCard("平均延迟", "--")
         self.ping_min = StatCard("最小延迟", "--")
         self.ping_max = StatCard("最大延迟", "--")
+
         self.ping_status = QLabel()
         self.ping_text = QPlainTextEdit()
         self.ping_result = QFrame()
@@ -336,10 +373,12 @@ class DiagnosticsPage(QWidget):
         self.tcp_timeout = QSpinBox()
         self.tcp_start = create_primary_button("开始检测")
         self.tcp_stop = create_secondary_button("停止")
+
         self.tcp_total = StatCard("检测端口", "0")
         self.tcp_open = StatCard("开放端口", "0")
         self.tcp_closed = StatCard("未连接端口", "0")
         self.tcp_avg = StatCard("平均连接耗时", "--")
+
         self.tcp_status = QLabel()
         self.tcp_text = QPlainTextEdit()
         self.tcp_result = QFrame()
@@ -409,11 +448,15 @@ class DiagnosticsPage(QWidget):
         self.tabs.addTab(self.tcp_page, "TCP 端口检测")
         self.tabs.currentChanged.connect(self.on_tab_changed)
 
-        main_layout.addWidget(self.tabs)
+        # Tab 区域占据主界面剩余高度
+        main_layout.addWidget(self.tabs, 1)
 
     @staticmethod
-    def _create_config_card() -> tuple[QFrame, QVBoxLayout, QHBoxLayout]:
+    def _create_config_card() -> tuple[
+        QFrame, QVBoxLayout, QHBoxLayout
+    ]:
         config_card = create_card()
+
         config_layout = QVBoxLayout(config_card)
         config_layout.setContentsMargins(20, 18, 20, 18)
         config_layout.setSpacing(14)
@@ -422,10 +465,14 @@ class DiagnosticsPage(QWidget):
         input_layout = QHBoxLayout()
         input_layout.setSpacing(10)
         config_layout.addLayout(input_layout)
+
         return config_card, config_layout, input_layout
 
     @staticmethod
-    def _configure_host_input(line_edit: QLineEdit, placeholder: str) -> None:
+    def _configure_host_input(
+            line_edit: QLineEdit,
+            placeholder: str,
+    ) -> None:
         line_edit.setText("www.baidu.com")
         line_edit.setPlaceholderText(placeholder)
         line_edit.setMinimumHeight(38)
@@ -457,15 +504,25 @@ class DiagnosticsPage(QWidget):
         start_btn.clicked.connect(on_start)
         stop_btn.setEnabled(False)
         stop_btn.clicked.connect(self.stop_detection)
+
         input_layout.addWidget(start_btn)
         input_layout.addWidget(stop_btn)
 
     @staticmethod
-    def _build_stats_grid(cards: list[StatCard], columns: int = 3) -> QGridLayout:
+    def _build_stats_grid(
+            cards: list[StatCard],
+            columns: int = 3,
+    ) -> QGridLayout:
         stats_layout = QGridLayout()
         stats_layout.setSpacing(12)
+
         for index, card in enumerate(cards):
-            stats_layout.addWidget(card, index // columns, index % columns)
+            stats_layout.addWidget(
+                card,
+                index // columns,
+                index % columns,
+            )
+
         return stats_layout
 
     @staticmethod
@@ -479,14 +536,30 @@ class DiagnosticsPage(QWidget):
 
     def init_ping_page(self) -> None:
         layout = create_page_layout(self.ping_page)
-        config_card, config_layout, input_layout = self._create_config_card()
 
-        self._configure_host_input(self.ping_host, "请输入域名或 IP 地址")
-        self._configure_spin_box(self.ping_count, 1, 999, 4, " 次")
-        self.ping_count.setToolTip("发送 Ping 探测包次数（1~999 次），单次等待约 1 秒")
+        config_card, config_layout, input_layout = (
+            self._create_config_card()
+        )
+
+        self._configure_host_input(
+            self.ping_host,
+            "请输入域名或 IP 地址",
+        )
+        self._configure_spin_box(
+            self.ping_count,
+            1,
+            999,
+            4,
+            " 次",
+        )
+
+        self.ping_count.setToolTip(
+            "发送 Ping 探测包次数（1~999 次），单次等待约 1 秒"
+        )
 
         input_layout.addWidget(self.ping_host, 1)
         input_layout.addWidget(self.ping_count)
+
         self._bind_action_buttons(
             input_layout,
             self.ping_start,
@@ -494,7 +567,9 @@ class DiagnosticsPage(QWidget):
             self.start_ping,
         )
 
-        ping_tip = QLabel("次数：发送探测包次数（1~999 次），单次等待约 1 秒")
+        ping_tip = QLabel(
+            "次数：发送探测包次数（1~999 次），单次等待约 1 秒"
+        )
         ping_tip.setStyleSheet("""
             QLabel {
                 color: #8490a3;
@@ -515,17 +590,25 @@ class DiagnosticsPage(QWidget):
             self.ping_min,
             self.ping_max,
         ]
-        layout.addLayout(self._build_stats_grid(ping_cards))
 
-        set_status(self.ping_status, "等待检测", "default")
+        layout.addLayout(
+            self._build_stats_grid(ping_cards)
+        )
+
+        set_status(
+            self.ping_status,
+            "等待检测",
+            "default",
+        )
+
         self.ping_result = self.create_result_card(
             self.ping_status,
             self.ping_text,
             lambda: self.clear_results("ping"),
         )
 
-        layout.addWidget(self.ping_result)
-        layout.addStretch()
+        # 检测结果区域占据页面剩余高度
+        layout.addWidget(self.ping_result, 1)
 
     # =====================================================
     # TCP 页面
@@ -533,22 +616,40 @@ class DiagnosticsPage(QWidget):
 
     def init_tcp_page(self) -> None:
         layout = create_page_layout(self.tcp_page)
-        config_card, config_layout, input_layout = self._create_config_card()
 
-        self._configure_host_input(self.tcp_host, "目标域名或 IP")
+        config_card, config_layout, input_layout = (
+            self._create_config_card()
+        )
+
+        self._configure_host_input(
+            self.tcp_host,
+            "目标域名或 IP",
+        )
 
         self.tcp_ports.setText("80,443")
-        self.tcp_ports.setPlaceholderText("端口，例如 80,443,8080")
+        self.tcp_ports.setPlaceholderText(
+            "端口，例如 80,443,8080"
+        )
         self.tcp_ports.setMinimumHeight(38)
         self.tcp_ports.setFixedWidth(190)
         self.tcp_ports.setStyleSheet(input_style())
 
-        self._configure_spin_box(self.tcp_timeout, 1, 30, 3, " 秒")
-        self.tcp_timeout.setToolTip("单个端口的连接超时时间（1~30 秒），非全部端口总耗时")
+        self._configure_spin_box(
+            self.tcp_timeout,
+            1,
+            30,
+            3,
+            " 秒",
+        )
+
+        self.tcp_timeout.setToolTip(
+            "单个端口的连接超时时间（1~30 秒），非全部端口总耗时"
+        )
 
         input_layout.addWidget(self.tcp_host, 1)
         input_layout.addWidget(self.tcp_ports)
         input_layout.addWidget(self.tcp_timeout)
+
         self._bind_action_buttons(
             input_layout,
             self.tcp_start,
@@ -556,7 +657,10 @@ class DiagnosticsPage(QWidget):
             self.start_tcp,
         )
 
-        tip = QLabel("支持多个端口，使用英文逗号分隔，例如：80,443,8080；秒数为单个端口连接超时时间")
+        tip = QLabel(
+            "支持多个端口，使用英文逗号分隔，例如：80,443,8080；"
+            "秒数为单个端口连接超时时间"
+        )
         tip.setStyleSheet("""
             QLabel {
                 color: #8490a3;
@@ -575,17 +679,29 @@ class DiagnosticsPage(QWidget):
             self.tcp_closed,
             self.tcp_avg,
         ]
-        layout.addLayout(self._build_stats_grid(tcp_cards, columns=4))
 
-        set_status(self.tcp_status, "等待检测", "default")
+        # TCP 统计卡片：一行四列
+        layout.addLayout(
+            self._build_stats_grid(
+                tcp_cards,
+                columns=4,
+            )
+        )
+
+        set_status(
+            self.tcp_status,
+            "等待检测",
+            "default",
+        )
+
         self.tcp_result = self.create_result_card(
             self.tcp_status,
             self.tcp_text,
             lambda: self.clear_results("tcp"),
         )
 
-        layout.addWidget(self.tcp_result)
-        layout.addStretch()
+        # 检测结果区域占据页面剩余高度
+        layout.addWidget(self.tcp_result, 1)
 
     # =====================================================
     # 通用 UI 组件
@@ -607,7 +723,9 @@ class DiagnosticsPage(QWidget):
         title = create_section_title("检测结果")
 
         clear_button = QPushButton("清空")
-        clear_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        clear_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
         clear_button.setStyleSheet("""
             QPushButton {
                 color: #64748b;
@@ -619,6 +737,7 @@ class DiagnosticsPage(QWidget):
                 color: #3478f6;
             }
         """)
+
         clear_button.clicked.connect(clear_callback)
 
         header.addWidget(title)
@@ -630,7 +749,14 @@ class DiagnosticsPage(QWidget):
         layout.addLayout(header)
 
         result_text.setReadOnly(True)
-        result_text.setMinimumHeight(200)
+
+        # 允许文本框随父容器拉伸和收缩
+        result_text.setMinimumHeight(0)
+        result_text.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding,
+        )
+
         result_text.setStyleSheet("""
             QPlainTextEdit {
                 background-color: #f7f9fc;
@@ -643,20 +769,28 @@ class DiagnosticsPage(QWidget):
             }
         """)
 
-        layout.addWidget(result_text)
+        # 文本框占据结果卡片内部剩余高度
+        layout.addWidget(result_text, 1)
+
         return card
 
     # =====================================================
     # Ping 检测
     # =====================================================
 
-    def _set_ping_controls_running(self, running: bool) -> None:
+    def _set_ping_controls_running(
+            self,
+            running: bool,
+    ) -> None:
         self.ping_host.setEnabled(not running)
         self.ping_count.setEnabled(not running)
         self.ping_start.setEnabled(not running)
         self.ping_stop.setEnabled(running)
 
-    def _set_tcp_controls_running(self, running: bool) -> None:
+    def _set_tcp_controls_running(
+            self,
+            running: bool,
+    ) -> None:
         self.tcp_host.setEnabled(not running)
         self.tcp_ports.setEnabled(not running)
         self.tcp_timeout.setEnabled(not running)
@@ -667,44 +801,82 @@ class DiagnosticsPage(QWidget):
         host = self.ping_host.text().strip()
 
         if not self.valid_host(host):
-            set_status(self.ping_status, "目标地址不正确", "error")
+            set_status(
+                self.ping_status,
+                "目标地址不正确",
+                "error",
+            )
             return
 
         self.reset_ping_statistics()
         self.ping_text.clear()
-        self.append_result("ping", f"开始检测：{host}")
-        set_status(self.ping_status, "正在检测...", "running")
+
+        self.append_result(
+            "ping",
+            f"开始检测：{host}",
+        )
+
+        set_status(
+            self.ping_status,
+            "正在检测...",
+            "running",
+        )
+
         self._set_ping_controls_running(True)
 
-        worker = PingWorker(host, self.ping_count.value())
+        worker = PingWorker(
+            host,
+            self.ping_count.value(),
+        )
+
         worker.output_received.connect(
             lambda text: self.append_result("ping", text)
         )
-        worker.result_received.connect(self.update_ping_statistics)
-        worker.finished.connect(self.on_detection_finished)
+        worker.result_received.connect(
+            self.update_ping_statistics
+        )
+        worker.finished.connect(
+            self.on_detection_finished
+        )
 
         self.worker = worker
         worker.start()
 
-    def update_ping_statistics(self, success: bool, latency: object) -> None:
+    def update_ping_statistics(
+            self,
+            success: bool,
+            latency: object,
+    ) -> None:
         self.sent_count += 1
 
         if success:
             self.received_count += 1
+
             if isinstance(latency, int):
                 self.latencies.append(latency)
 
-        loss = (self.sent_count - self.received_count) / self.sent_count * 100
+        loss = (
+                (self.sent_count - self.received_count)
+                / self.sent_count
+                * 100
+        )
 
         self.ping_sent.set_value(str(self.sent_count))
-        self.ping_received.set_value(str(self.received_count))
+        self.ping_received.set_value(
+            str(self.received_count)
+        )
         self.ping_loss.set_value(f"{loss:.1f}%")
 
         if self.latencies:
             avg = sum(self.latencies) / len(self.latencies)
+
             self.ping_avg.set_value(f"{avg:.1f} ms")
-            self.ping_min.set_value(f"{min(self.latencies)} ms")
-            self.ping_max.set_value(f"{max(self.latencies)} ms")
+            self.ping_min.set_value(
+                f"{min(self.latencies)} ms"
+            )
+            self.ping_max.set_value(
+                f"{max(self.latencies)} ms"
+            )
 
     def reset_ping_statistics(self) -> None:
         self.sent_count = 0
@@ -731,58 +903,115 @@ class DiagnosticsPage(QWidget):
                 for item in self.tcp_ports.text().split(",")
                 if item.strip()
             ]
-            if not ports or any(port < 1 or port > 65535 for port in ports):
+
+            if (
+                    not ports
+                    or any(
+                port < 1 or port > 65535
+                for port in ports
+            )
+            ):
                 raise ValueError
+
             if len(ports) > 100:
-                set_status(self.tcp_status, "最多检测 100 个端口", "warning")
+                set_status(
+                    self.tcp_status,
+                    "最多检测 100 个端口",
+                    "warning",
+                )
                 return None
+
             return list(dict.fromkeys(ports))
+
         except ValueError:
-            set_status(self.tcp_status, "端口格式不正确", "error")
+            set_status(
+                self.tcp_status,
+                "端口格式不正确",
+                "error",
+            )
             return None
 
     def start_tcp(self) -> None:
         host = self.tcp_host.text().strip()
 
         if not self.valid_host(host):
-            set_status(self.tcp_status, "目标地址不正确", "error")
+            set_status(
+                self.tcp_status,
+                "目标地址不正确",
+                "error",
+            )
             return
 
         ports = self._parse_ports()
+
         if ports is None:
             return
 
         self.reset_tcp_statistics()
         self.tcp_text.clear()
-        self.append_result("tcp", f"开始检测：{host}")
-        self.append_result("tcp", f"检测端口：{', '.join(map(str, ports))}")
-        set_status(self.tcp_status, "正在检测...", "running")
+
+        self.append_result(
+            "tcp",
+            f"开始检测：{host}",
+        )
+        self.append_result(
+            "tcp",
+            f"检测端口：{', '.join(map(str, ports))}",
+        )
+
+        set_status(
+            self.tcp_status,
+            "正在检测...",
+            "running",
+        )
+
         self._set_tcp_controls_running(True)
 
-        worker = TcpWorker(host, ports, self.tcp_timeout.value())
+        worker = TcpWorker(
+            host,
+            ports,
+            self.tcp_timeout.value(),
+        )
+
         worker.output_received.connect(
             lambda text: self.append_result("tcp", text)
         )
-        worker.result_received.connect(self.update_tcp_statistics)
-        worker.finished.connect(self.on_detection_finished)
+        worker.result_received.connect(
+            self.update_tcp_statistics
+        )
+        worker.finished.connect(
+            self.on_detection_finished
+        )
 
         self.worker = worker
         worker.start()
 
-    def update_tcp_statistics(self, success: bool, latency: object) -> None:
+    def update_tcp_statistics(
+            self,
+            success: bool,
+            latency: object,
+    ) -> None:
         self.tcp_count += 1
 
         if success:
             self.tcp_open_count += 1
+
             if isinstance(latency, (int, float)):
                 self.tcp_latencies.append(float(latency))
 
         self.tcp_total.set_value(str(self.tcp_count))
-        self.tcp_open.set_value(str(self.tcp_open_count))
-        self.tcp_closed.set_value(str(self.tcp_count - self.tcp_open_count))
+        self.tcp_open.set_value(
+            str(self.tcp_open_count)
+        )
+        self.tcp_closed.set_value(
+            str(self.tcp_count - self.tcp_open_count)
+        )
 
         if self.tcp_latencies:
-            avg = sum(self.tcp_latencies) / len(self.tcp_latencies)
+            avg = (
+                    sum(self.tcp_latencies)
+                    / len(self.tcp_latencies)
+            )
             self.tcp_avg.set_value(f"{avg:.1f} ms")
 
     def reset_tcp_statistics(self) -> None:
@@ -804,31 +1033,63 @@ class DiagnosticsPage(QWidget):
     def stop_detection(self) -> None:
         if self.worker and self.worker.isRunning():
             self.worker.requestInterruption()
+
             self.ping_stop.setEnabled(False)
             self.tcp_stop.setEnabled(False)
 
     def _update_finish_status(self) -> None:
         if self.tabs.currentWidget() is self.ping_page:
+
             if self.sent_count == 0:
-                set_status(self.ping_status, "检测已停止", "default")
+                set_status(
+                    self.ping_status,
+                    "检测已停止",
+                    "default",
+                )
+
             elif self.received_count == self.sent_count:
-                set_status(self.ping_status, "检测成功", "success")
+                set_status(
+                    self.ping_status,
+                    "检测成功",
+                    "success",
+                )
+
             elif self.received_count == 0:
-                set_status(self.ping_status, "目标无法连通", "error")
+                set_status(
+                    self.ping_status,
+                    "目标无法连通",
+                    "error",
+                )
+
             else:
-                set_status(self.ping_status, "检测完成，存在丢包", "warning")
+                set_status(
+                    self.ping_status,
+                    "检测完成，存在丢包",
+                    "warning",
+                )
+
             return
 
         if self.tcp_count == 0:
-            set_status(self.tcp_status, "检测已停止", "default")
+            set_status(
+                self.tcp_status,
+                "检测已停止",
+                "default",
+            )
+
         elif self.tcp_open_count > 0:
             set_status(
                 self.tcp_status,
                 f"检测完成，开放 {self.tcp_open_count} 个端口",
                 "success",
             )
+
         else:
-            set_status(self.tcp_status, "未发现开放端口", "warning")
+            set_status(
+                self.tcp_status,
+                "未发现开放端口",
+                "warning",
+            )
 
     def on_detection_finished(self) -> None:
         self._set_ping_controls_running(False)
@@ -843,14 +1104,26 @@ class DiagnosticsPage(QWidget):
     def on_tab_changed(self) -> None:
         if self.worker and self.worker.isRunning():
             self.tabs.blockSignals(True)
+
             self.tabs.setCurrentIndex(
                 0 if isinstance(self.worker, PingWorker) else 1
             )
+
             self.tabs.blockSignals(False)
 
-    def append_result(self, mode: str, text: str) -> None:
-        target = self.ping_text if mode == "ping" else self.tcp_text
+    def append_result(
+            self,
+            mode: str,
+            text: str,
+    ) -> None:
+        target = (
+            self.ping_text
+            if mode == "ping"
+            else self.tcp_text
+        )
+
         target.appendPlainText(text)
+
         scrollbar = target.verticalScrollBar()
         scrollbar.setValue(scrollbar.maximum())
 
@@ -858,26 +1131,42 @@ class DiagnosticsPage(QWidget):
         if mode == "ping":
             self.ping_text.clear()
             self.reset_ping_statistics()
-            set_status(self.ping_status, "等待检测", "default")
+
+            set_status(
+                self.ping_status,
+                "等待检测",
+                "default",
+            )
+
         else:
             self.tcp_text.clear()
             self.reset_tcp_statistics()
-            set_status(self.tcp_status, "等待检测", "default")
+
+            set_status(
+                self.tcp_status,
+                "等待检测",
+                "default",
+            )
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self.worker and self.worker.isRunning():
             self.worker.requestInterruption()
             self.worker.wait(1500)
+
         super().closeEvent(event)
 
     @staticmethod
     def valid_host(host: str) -> bool:
         if not host:
             return False
+
         if any(char.isspace() for char in host):
             return False
+
         if len(host) > 253:
             return False
+
         if host.startswith("-"):
             return False
+
         return True
