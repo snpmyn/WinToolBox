@@ -535,8 +535,8 @@ class ImageCompressPage(QWidget):
 
             QTableWidget {
                 background-color: white;
-                border-left: 1px solid #e8edf3;
-                border-right: 1px solid #e8edf3;
+                border-left: none;
+                border-right: none;
                 border-top: none;
                 border-bottom: none;
                 gridline-color: #f1f5f9;
@@ -1003,7 +1003,7 @@ class ImageCompressPage(QWidget):
         if value <= 20:
 
             color = "#ef4444"
-            hint = "极强压缩：文件更小，但画质损失可能比较明显"
+            hint = "极强压缩：文件更小，但画质损失可能比较明显。"
 
         elif value <= 30:
 
@@ -1018,7 +1018,7 @@ class ImageCompressPage(QWidget):
         elif value <= 50:
 
             color = "#fb923c"
-            hint = "偏强压缩：文件体积较小，画质会有所损失"
+            hint = "偏强压缩：文件体积较小，画质会有所损失。"
 
         elif value <= 60:
 
@@ -1038,17 +1038,17 @@ class ImageCompressPage(QWidget):
         elif value <= 90:
 
             color = "#22c55e"
-            hint = "高质量：画质保留较好，文件可能更大"
+            hint = "高质量：画质保留较好，文件可能更大。"
 
         else:
 
             color = "#16a34a"
-            hint = "极高质量：尽可能保留画质，文件体积可能明显增加"
+            hint = "极高质量：尽可能保留画质，文件体积可能明显增加。"
 
         # PNG 不受质量滑块影响
         if self.format_combo.currentText() == "PNG":
             color = "#94a3b8"
-            hint = "PNG 使用无损压缩，当前质量设置不会生效"
+            hint = "PNG 使用无损压缩，当前质量设置不会生效。"
 
         # 百分比文字颜色
         self.quality_label.setStyleSheet(f"""
@@ -1339,7 +1339,7 @@ class ImageCompressPage(QWidget):
         self.set_controls_enabled(True)
 
         self.status_label.setText(
-            f"压缩完成：成功 {success_count} 张，失败 {failed_count} 张"
+            f"压缩完成 🟢 成功 {success_count} 张，失败 {failed_count} 张。"
         )
 
         if self.worker:
