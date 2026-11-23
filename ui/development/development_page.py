@@ -23,7 +23,7 @@ class DevelopmentPage(QWidget):
         self.sidebar = None
         self.setStyleSheet("""
             QWidget {
-                background-color: #f5f7fb;
+                background-color: transparent;
                 color: #263445;
                 font-family: "Microsoft YaHei";
             }
@@ -46,6 +46,11 @@ class DevelopmentPage(QWidget):
                 color: #2563eb;
                 background-color: #e8f0fe;
                 font-weight: bold;
+            }
+
+            QStackedWidget {
+                background-color: transparent;
+                border: none;
             }
         """)
 
