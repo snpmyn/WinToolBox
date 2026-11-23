@@ -15,12 +15,149 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
-    QSpinBox,
     QTabWidget,
     QVBoxLayout,
     QWidget,
     QSizePolicy,
+    QToolButton,
 )
+
+
+# =========================================================
+# 自定义 SpinBox
+# =========================================================
+
+class CustomSpinBox(QWidget):
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+
+        self._minimum = 0
+        self._maximum = 99
+        self._value = 0
+        self._suffix = ""
+
+        self.setFixedWidth(95)
+        self.setMinimumHeight(38)
+
+        # 外层布局
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 0, 5, 0)
+        layout.setSpacing(2)
+
+        # 数字显示区域
+        self.value_label = QLabel()
+        self.value_label.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+        self.value_label.setStyleSheet("""
+            QLabel {
+                color: #273449;
+                background: transparent;
+                border: none;
+                padding: 0px;
+                font-size: 13px;
+            }
+        """)
+
+        layout.addWidget(self.value_label, 1)
+
+        # 右侧上下箭头区域
+        button_layout = QVBoxLayout()
+        button_layout.setContentsMargins(0, 0, 0, 0)
+        button_layout.setSpacing(0)
+
+        self.up_button = QToolButton()
+        self.up_button.setText("▲")
+        self.up_button.setFixedSize(20, 15)
+        self.up_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+        self.up_button.setFocusPolicy(
+            Qt.FocusPolicy.NoFocus
+        )
+
+        self.down_button = QToolButton()
+        self.down_button.setText("▼")
+        self.down_button.setFixedSize(20, 15)
+        self.down_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+        self.down_button.setFocusPolicy(
+            Qt.FocusPolicy.NoFocus
+        )
+
+        button_style = """
+            QToolButton {
+                color: #8490a3;
+                background: transparent;
+                border: none;
+                padding: 0px;
+                font-size: 8px;
+            }
+            QToolButton:hover {
+                color: #3478f6;
+            }
+            QToolButton:disabled {
+                color: #aab2bf;
+            }
+        """
+
+        self.up_button.setStyleSheet(button_style)
+        self.down_button.setStyleSheet(button_style)
+
+        button_layout.addWidget(self.up_button)
+        button_layout.addWidget(self.down_button)
+
+        layout.addLayout(button_layout)
+
+        self.up_button.clicked.connect(self.stepUp)
+        self.down_button.clicked.connect(self.stepDown)
+
+        self._update_display()
+
+    def setRange(self, minimum: int, maximum: int) -> None:
+        self._minimum = minimum
+        self._maximum = maximum
+
+        self._value = max(
+            self._minimum,
+            min(self._value, self._maximum)
+        )
+
+        self._update_display()
+
+    def setValue(self, value: int) -> None:
+        self._value = max(
+            self._minimum,
+            min(value, self._maximum)
+        )
+
+        self._update_display()
+
+    def value(self) -> int:
+        return self._value
+
+    def setSuffix(self, suffix: str) -> None:
+        self._suffix = suffix
+        self._update_display()
+
+    def stepUp(self) -> None:
+        self.setValue(self._value + 1)
+
+    def stepDown(self) -> None:
+        self.setValue(self._value - 1)
+
+    def _update_display(self) -> None:
+        self.value_label.setText(
+            f"{self._value}{self._suffix}"
+        )
+
+    def setToolTip(self, text: str) -> None:
+        super().setToolTip(text)
+        self.value_label.setToolTip(text)
+        self.up_button.setToolTip(text)
+        self.down_button.setToolTip(text)
 
 
 # =========================================================
@@ -156,7 +293,7 @@ class TcpWorker(QThread):
 
 def input_style() -> str:
     return """
-        QLineEdit, QSpinBox {
+        QLineEdit {
             background-color: #f7f9fc;
             color: #273449;
             border: 1px solid #e5e8ef;
@@ -165,7 +302,7 @@ def input_style() -> str:
             font-size: 13px;
         }
 
-        QLineEdit:focus, QSpinBox:focus {
+        QLineEdit:focus {
             border: 1px solid #3478f6;
             background-color: white;
         }
@@ -353,7 +490,7 @@ class DiagnosticsPage(QWidget):
 
         # Ping 控件
         self.ping_host = QLineEdit()
-        self.ping_count = QSpinBox()
+        self.ping_count = CustomSpinBox()
         self.ping_start = create_primary_button("开始检测")
         self.ping_stop = create_secondary_button("停止")
 
@@ -371,7 +508,7 @@ class DiagnosticsPage(QWidget):
         # TCP 控件
         self.tcp_host = QLineEdit()
         self.tcp_ports = QLineEdit()
-        self.tcp_timeout = QSpinBox()
+        self.tcp_timeout = CustomSpinBox()
         self.tcp_start = create_primary_button("开始检测")
         self.tcp_stop = create_secondary_button("停止")
 
@@ -478,7 +615,7 @@ class DiagnosticsPage(QWidget):
 
     @staticmethod
     def _configure_spin_box(
-            spin_box: QSpinBox,
+            spin_box: CustomSpinBox,
             min_val: int,
             max_val: int,
             value: int,
@@ -490,7 +627,18 @@ class DiagnosticsPage(QWidget):
         spin_box.setSuffix(suffix)
         spin_box.setMinimumHeight(38)
         spin_box.setFixedWidth(width)
-        spin_box.setStyleSheet(input_style())
+
+        # 自定义控件外层样式
+        spin_box.setStyleSheet("""
+            CustomSpinBox {
+                background-color: #f7f9fc;
+                border: 1px solid #e5e8ef;
+                border-radius: 6px;
+            }
+            CustomSpinBox:hover {
+                border: 1px solid #d5dce7;
+            }
+        """)
 
     def _bind_action_buttons(
             self,
@@ -631,7 +779,8 @@ class DiagnosticsPage(QWidget):
             "端口，例如 80,443,8080"
         )
         self.tcp_ports.setMinimumHeight(38)
-        self.tcp_ports.setFixedWidth(190)
+
+        # 删除固定宽度，使用布局比例分配宽度
         self.tcp_ports.setStyleSheet(input_style())
 
         self._configure_spin_box(
@@ -646,9 +795,10 @@ class DiagnosticsPage(QWidget):
             "单个端口的连接超时时间（1~30 秒），非全部端口总耗时"
         )
 
-        input_layout.addWidget(self.tcp_host, 1)
-        input_layout.addWidget(self.tcp_ports)
-        input_layout.addWidget(self.tcp_timeout)
+        # 主机输入框和端口输入框按照 2:1 分配宽度
+        input_layout.addWidget(self.tcp_host, 2)
+        input_layout.addWidget(self.tcp_ports, 1)
+        input_layout.addWidget(self.tcp_timeout, 0)
 
         self._bind_action_buttons(
             input_layout,
