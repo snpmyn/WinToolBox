@@ -2,7 +2,7 @@ import json
 from typing import Any, Dict
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
@@ -25,17 +25,50 @@ def copy_to_clipboard(content):
     QApplication.clipboard().setText(content)
 
 
+class DownArrowLabel(QLabel):
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.setFixedSize(24, 28)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        pen = QPen(QColor("#64748b"))
+        pen.setWidthF(1.6)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+
+        painter.setPen(pen)
+
+        center_x = self.width() / 2
+        center_y = self.height() / 2
+
+        from PySide6.QtCore import QPointF
+
+        painter.drawPolyline([
+            QPointF(center_x - 4, center_y - 1),
+            QPointF(center_x, center_y + 3),
+            QPointF(center_x + 4, center_y - 1)
+        ])
+
+        painter.end()
+
+
 class JsonToolPage(QWidget):
 
     def __init__(self):
         super().__init__()
 
+        self.indent_arrow = None
         self.json_text = None
         self.msg_label = None
         self.indent_combo = None
         self.json_tree = None
 
-        # 明确节点数据字典的类型
         self._tree_node_data: Dict[QTreeWidgetItem, Dict[str, Any]] = {}
 
         self.setAutoFillBackground(False)
@@ -87,12 +120,8 @@ class JsonToolPage(QWidget):
 
             QComboBox::down-arrow {
                 image: none;
-                width: 7px;
-                height: 7px;
-                border-right: 1.5px solid #64748b;
-                border-bottom: 1.5px solid #64748b;
-                margin-right: 9px;
-                margin-top: -3px;
+                width: 0px;
+                height: 0px;
             }
 
             QPlainTextEdit {
@@ -150,6 +179,16 @@ class JsonToolPage(QWidget):
 
         self.indent_combo = QComboBox()
         self.indent_combo.addItems(["2", "4"])
+
+        # 下拉箭头覆盖层
+        self.indent_arrow = DownArrowLabel(self.indent_combo)
+        self.indent_arrow.move(
+            self.indent_combo.width() - self.indent_arrow.width(),
+            (self.indent_combo.height() - self.indent_arrow.height()) // 2
+        )
+
+        self.indent_combo.resizeEvent = self.combo_resize_event
+
         toolbar_layout.addWidget(self.indent_combo)
 
         buttons = [
@@ -231,46 +270,35 @@ class JsonToolPage(QWidget):
         self.json_tree.setColumnCount(2)
         self.json_tree.setHeaderLabels(["键 / 索引", "类型与值"])
 
-        # 禁止文本省略
         self.json_tree.setTextElideMode(
             Qt.TextElideMode.ElideNone
         )
 
-        # 禁止自动换行
         self.json_tree.setWordWrap(False)
 
-        # 内容超出时显示横向滚动条
         self.json_tree.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
 
-        # 按像素滚动
         self.json_tree.setHorizontalScrollMode(
             QTreeWidget.ScrollMode.ScrollPerPixel
         )
 
-        # 列宽自动适应内容
         header = self.json_tree.header()
 
-        # 不允许最后一列强制填满剩余空间
         header.setStretchLastSection(False)
-
-        # 放宽列宽限制，避免长内容被默认最大列宽限制
         header.setMaximumSectionSize(10000)
 
-        # 第一列根据键名和索引自动调整
         header.setSectionResizeMode(
             0,
             QHeaderView.ResizeMode.ResizeToContents
         )
 
-        # 第二列根据值自动调整
         header.setSectionResizeMode(
             1,
             QHeaderView.ResizeMode.ResizeToContents
         )
 
-        # 计算所有节点的内容宽度
         header.setResizeContentsPrecision(-1)
 
         self.json_tree.setContextMenuPolicy(
@@ -312,6 +340,15 @@ class JsonToolPage(QWidget):
 
         main_layout.addWidget(self.msg_label)
 
+    def combo_resize_event(self, event):
+
+        QComboBox.resizeEvent(self.indent_combo, event)
+
+        self.indent_arrow.move(
+            self.indent_combo.width() - self.indent_arrow.width(),
+            (self.indent_combo.height() - self.indent_arrow.height()) // 2
+        )
+
     def get_json_indent(self):
 
         try:
@@ -328,7 +365,7 @@ class JsonToolPage(QWidget):
         raw = self.json_text.toPlainText().strip()
 
         if not raw:
-            self.msg_label.setText("内容为空，请输入 JSON")
+            self.msg_label.setText("内容为空 🔴 请输入 JSON")
             return
 
         try:
@@ -353,7 +390,7 @@ class JsonToolPage(QWidget):
         raw = self.json_text.toPlainText().strip()
 
         if not raw:
-            self.msg_label.setText("内容为空，请输入 JSON")
+            self.msg_label.setText("内容为空 🔴 请输入 JSON")
             return
 
         try:
@@ -369,7 +406,7 @@ class JsonToolPage(QWidget):
             self.populate_json_tree(parsed)
 
             self.msg_label.setText(
-                f"压缩成功（长度 {len(minified)} 字符）"
+                f"压缩成功 🟢 长度 {len(minified)} 字符"
             )
 
         except json.JSONDecodeError as exc:
@@ -380,7 +417,7 @@ class JsonToolPage(QWidget):
         raw = self.json_text.toPlainText().strip()
 
         if not raw:
-            self.msg_label.setText("内容为空，请输入 JSON")
+            self.msg_label.setText("内容为空 🔴 请输入 JSON")
             return
 
         try:
@@ -391,7 +428,7 @@ class JsonToolPage(QWidget):
             kind = type(parsed).__name__
 
             self.msg_label.setText(
-                f"语法合法（根类型：{kind}）"
+                f"语法合法 🟢 根类型：{kind}）"
             )
 
         except json.JSONDecodeError as exc:
@@ -400,7 +437,7 @@ class JsonToolPage(QWidget):
     def show_json_error(self, exc):
 
         self.msg_label.setText(
-            f"JSON 格式错误：第 {exc.lineno} 行 "
+            f"JSON 格式错误 🔴 第 {exc.lineno} 行 "
             f"第 {exc.colno} 列 - {exc.msg}"
         )
 
@@ -476,7 +513,7 @@ class JsonToolPage(QWidget):
             self._tree_node_data.clear()
 
             self.msg_label.setText(
-                "JSON 为空，节点树已清空"
+                "JSON 为空 🔴 节点树已清空"
             )
             return
 
@@ -505,7 +542,6 @@ class JsonToolPage(QWidget):
             is_root=True
         )
 
-        # 根据所有节点内容重新计算两列宽度
         self.adjust_tree_columns()
 
     def adjust_tree_columns(self):
@@ -513,10 +549,7 @@ class JsonToolPage(QWidget):
         if self.json_tree is None:
             return
 
-        # 第一列：根据所有键名和索引自动调整
         self.json_tree.resizeColumnToContents(0)
-
-        # 第二列：根据所有类型和值自动调整
         self.json_tree.resizeColumnToContents(1)
 
     def insert_json_node(
@@ -530,15 +563,12 @@ class JsonToolPage(QWidget):
 
         if isinstance(value, dict):
 
-            # 对象节点使用橙色标识
-            # noinspection DuplicatedCode
             summary = f"对象 🟠 {len(value)} 个键"
 
             item = QTreeWidgetItem(
                 [label, summary]
             )
 
-            # 对象摘要显示为橙色
             item.setForeground(1, QColor("#f59e0b"))
 
             if parent is None:
@@ -567,15 +597,12 @@ class JsonToolPage(QWidget):
 
         elif isinstance(value, list):
 
-            # 数组节点使用蓝色标识
-            # noinspection DuplicatedCode
             summary = f"数组 🔵 {len(value)} 项"
 
             item = QTreeWidgetItem(
                 [label, summary]
             )
 
-            # 数组摘要显示为蓝色
             item.setForeground(1, QColor("#3b82f6"))
 
             if parent is None:
