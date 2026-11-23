@@ -28,7 +28,6 @@ class MainWindow(QMainWindow):
         self.stack = None
         self.version_label = None
         self.button_group = None
-        self.menu_title = None
         self.toggle_button = None
         self.logo = None
         self.top_layout = None
@@ -50,11 +49,11 @@ class MainWindow(QMainWindow):
         # 菜单数据：图标、名称
         self.menus = [
             ("🏠", "首页"),
-            ("🌐", "网络工具"),
-            ("🖥️", "系统工具"),
-            ("💻", "开发工具"),
-            ("📁", "文件工具"),
-            ("🧰", "日常工具")
+            ("🌐", "网络"),
+            ("🖥️", "系统"),
+            ("💻", "开发"),
+            ("📁", "文件"),
+            ("🧰", "日常")
         ]
 
         self.setup_ui()
@@ -86,7 +85,7 @@ class MainWindow(QMainWindow):
 
         self.sidebar_layout = QVBoxLayout(self.sidebar)
         self.sidebar_layout.setContentsMargins(15, 20, 15, 20)
-        self.sidebar_layout.setSpacing(8)
+        self.sidebar_layout.setSpacing(0)
 
         # 顶部区域
         self.top_layout = QHBoxLayout()
@@ -126,19 +125,9 @@ class MainWindow(QMainWindow):
         self.top_layout.addWidget(self.toggle_button)
 
         self.sidebar_layout.addLayout(self.top_layout)
-        self.sidebar_layout.addSpacing(30)
 
-        # 菜单标题
-        self.menu_title = QLabel("功能菜单")
-        self.menu_title.setStyleSheet("""
-            color: #8492a6;
-            font-size: 12px;
-            padding-left: 10px;
-            background: transparent;
-        """)
-
-        self.sidebar_layout.addWidget(self.menu_title)
-        self.sidebar_layout.addSpacing(10)
+        # 顶部标题区域与第一个导航按钮之间的间距
+        self.sidebar_layout.addSpacing(20)
 
         # 导航按钮组
         self.button_group = QButtonGroup(self)
@@ -155,6 +144,9 @@ class MainWindow(QMainWindow):
             button_layout.setContentsMargins(12, 0, 10, 0)
             button_layout.setSpacing(12)
 
+            # 左侧弹性空间
+            button_layout.addStretch()
+
             # 图标
             icon_label = QLabel(icon)
             icon_label.setFixedWidth(24)
@@ -169,6 +161,7 @@ class MainWindow(QMainWindow):
 
             # 菜单文字
             text_label = QLabel(name)
+            text_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
             text_label.setStyleSheet("""
                 color: #c5cfdd;
@@ -179,6 +172,8 @@ class MainWindow(QMainWindow):
 
             button_layout.addWidget(icon_label)
             button_layout.addWidget(text_label)
+
+            # 右侧弹性空间
             button_layout.addStretch()
 
             # 保存按钮及其内部控件
@@ -219,11 +214,11 @@ class MainWindow(QMainWindow):
 
         # 底部版本信息
         self.version_label = QLabel("Version 1.0.0")
+        self.version_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self.version_label.setStyleSheet("""
             color: #8492a6;
             font-size: 11px;
-            padding-left: 8px;
             background: transparent;
         """)
 
@@ -294,7 +289,6 @@ class MainWindow(QMainWindow):
             )
 
             self.logo.hide()
-            self.menu_title.hide()
             self.version_label.hide()
 
             self._clear_top_layout()
@@ -337,7 +331,6 @@ class MainWindow(QMainWindow):
             self.top_layout.addStretch()
             self.top_layout.addWidget(self.toggle_button)
 
-            self.menu_title.show()
             self.version_label.show()
 
             for item in self.nav_button_widgets:

@@ -1,6 +1,6 @@
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QLabel, QGridLayout,
-    QFrame
+    QFrame, QHBoxLayout
 )
 
 
@@ -45,7 +45,6 @@ class HomePage(QWidget):
 
     def __init__(self):
         super().__init__()
-
         self.setup_ui()
 
     def setup_ui(self):
@@ -53,6 +52,7 @@ class HomePage(QWidget):
         layout.setContentsMargins(30, 25, 30, 25)
         layout.setSpacing(20)
 
+        # 页面标题
         title = QLabel("欢迎使用 WinToolBox")
         title.setStyleSheet("""
             font-size: 28px;
@@ -69,16 +69,17 @@ class HomePage(QWidget):
         layout.addWidget(title)
         layout.addWidget(subtitle)
 
+        # 工具卡片
         grid = QGridLayout()
         grid.setSpacing(18)
 
         tools = [
-            ("网络工具", "IP 地址、MAC 地址、网络诊断"),
-            ("系统工具", "CPU、内存、磁盘信息"),
-            ("开发工具", "JSON、Base64、编码转换"),
-            ("文件工具", "图片压缩、文件处理"),
-            ("日常工具", "二维码、时间戳、实用计算"),
-            ("其他工具", "更多实用功能"),
+            ("网络", "IP 地址、MAC 地址、网络诊断"),
+            ("系统", "CPU、内存、磁盘信息"),
+            ("开发", "JSON、Base64、编码转换"),
+            ("文件", "图片压缩、文件处理"),
+            ("日常", "二维码、时间戳、实用计算"),
+            ("其他", "更多实用功能"),
         ]
 
         for index, (name, desc) in enumerate(tools):
@@ -87,3 +88,67 @@ class HomePage(QWidget):
 
         layout.addLayout(grid)
         layout.addStretch()
+
+        # 作者信息卡片
+        author_card = QFrame()
+        author_card.setMinimumHeight(100)
+
+        author_card.setStyleSheet("""
+            QFrame#authorCard {
+                background-color: #f0f5ff;
+                border: 1px solid #dce7fb;
+                border-radius: 10px;
+            }
+        """)
+        author_card.setObjectName("authorCard")
+
+        author_layout = QHBoxLayout(author_card)
+        author_layout.setContentsMargins(22, 16, 22, 16)
+        author_layout.setSpacing(18)
+
+        # 作者图标
+        author_icon = QLabel("👨‍💻")
+        author_icon.setStyleSheet("""
+            font-size: 32px;
+            background: transparent;
+            border: none;
+        """)
+
+        # 作者文字信息
+        info_layout = QVBoxLayout()
+        info_layout.setSpacing(7)
+
+        author_title = QLabel("作者")
+        author_title.setStyleSheet("""
+            font-size: 13px;
+            font-weight: bold;
+            color: #6480ad;
+            background: transparent;
+            border: none;
+        """)
+
+        author_name = QLabel("郑少鹏")
+        author_name.setStyleSheet("""
+            font-size: 13px;
+            color: #273f65;
+            background: transparent;
+            border: none;
+        """)
+
+        author_email = QLabel("snpmyn@126.com")
+        author_email.setStyleSheet("""
+            font-size: 13px;
+            color: #64748b;
+            background: transparent;
+            border: none;
+        """)
+
+        info_layout.addWidget(author_title)
+        info_layout.addWidget(author_name)
+        info_layout.addWidget(author_email)
+
+        author_layout.addWidget(author_icon)
+        author_layout.addLayout(info_layout)
+        author_layout.addStretch()
+
+        layout.addWidget(author_card)
