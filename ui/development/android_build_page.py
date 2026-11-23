@@ -371,9 +371,20 @@ class ConfigItemDialog(QDialog):
 
         self.name_edit = QLineEdit(name)
         self.name_edit.setPlaceholderText("请输入名称")
+
+        # 输入内容后恢复正常样式
+        self.name_edit.textChanged.connect(
+            lambda: self.name_edit.setStyleSheet("")
+        )
+
         form.addRow("名称", self.name_edit)
 
         self.command_edit = QLineEdit(command)
+
+        # 输入内容后恢复正常样式
+        self.command_edit.textChanged.connect(
+            lambda: self.command_edit.setStyleSheet("")
+        )
 
         if is_variant:
 
@@ -471,21 +482,39 @@ class ConfigItemDialog(QDialog):
         name = self.name_edit.text().strip()
         command = self.command_edit.text().strip()
 
+        # 名称为空
         if not name:
-            StyledMessageBox.warning(
-                self,
-                "提示",
-                "请输入名称"
-            )
+            self.name_edit.setStyleSheet("""
+                QLineEdit {
+                    background-color: white;
+                    border: 1px solid #ef4444;
+                    border-radius: 5px;
+                    padding: 7px 9px;
+                    color: #ef4444;
+                }
+            """)
+            self.name_edit.setFocus()
             return
 
+        # 名称不为空，恢复正常样式
+        self.name_edit.setStyleSheet("")
+
+        # 命令为空
         if not command:
-            StyledMessageBox.warning(
-                self,
-                "提示",
-                "请输入任务或执行命令"
-            )
+            self.command_edit.setStyleSheet("""
+                QLineEdit {
+                    background-color: white;
+                    border: 1px solid #ef4444;
+                    border-radius: 5px;
+                    padding: 7px 9px;
+                    color: #ef4444;
+                }
+            """)
+            self.command_edit.setFocus()
             return
+
+        # 命令不为空，恢复正常样式
+        self.command_edit.setStyleSheet("")
 
         self.accept()
 
@@ -1112,14 +1141,14 @@ class AndroidBuildPage(QWidget):
                 StyledMessageBox.information(
                     self,
                     "初始化完成",
-                    "首次运行已加载内置默认配置，"
-                    "并自动导出到外部配置文件：\n\n"
+                    "首次运行已加载内置默认配置\n\n"
+                    "并自动导出到外部配置文件\n\n"
                     f"{self.config_path}\n\n"
-                    "之后所有配置修改都会保存到这个外部文件。"
+                    "之后所有配置修改都会保存到这个外部文件"
                 )
 
                 self.append_log(
-                    "首次运行：已从内置默认 JSON 初始化外部配置。"
+                    "首次运行：已从内置默认 JSON 初始化外部配置"
                 )
 
             self.update_project_path()
@@ -1165,7 +1194,7 @@ class AndroidBuildPage(QWidget):
 
         if not isinstance(data, dict):
             raise ValueError(
-                "配置文件根节点必须是 JSON 对象。"
+                "配置文件根节点必须是 JSON 对象"
             )
 
         if not isinstance(
@@ -1173,7 +1202,7 @@ class AndroidBuildPage(QWidget):
                 str
         ):
             raise ValueError(
-                "project_root 必须是字符串。"
+                "project_root 必须是字符串"
             )
 
         variants = data.get("variants", [])
@@ -1181,29 +1210,29 @@ class AndroidBuildPage(QWidget):
 
         if not isinstance(variants, list):
             raise ValueError(
-                "variants 必须是数组。"
+                "variants 必须是数组"
             )
 
         if not isinstance(quick_actions, list):
             raise ValueError(
-                "quick_actions 必须是数组。"
+                "quick_actions 必须是数组"
             )
 
         for index, item in enumerate(variants):
 
             if not isinstance(item, dict):
                 raise ValueError(
-                    f"第 {index + 1} 个构建变体格式不正确。"
+                    f"第 {index + 1} 个构建变体格式不正确"
                 )
 
             if not isinstance(item.get("name"), str):
                 raise ValueError(
-                    f"第 {index + 1} 个构建变体缺少名称。"
+                    f"第 {index + 1} 个构建变体缺少名称"
                 )
 
             if not isinstance(item.get("task"), str):
                 raise ValueError(
-                    f"第 {index + 1} 个构建变体缺少 task。"
+                    f"第 {index + 1} 个构建变体缺少 task"
                 )
 
             if not isinstance(
@@ -1211,24 +1240,24 @@ class AndroidBuildPage(QWidget):
                     str
             ):
                 raise ValueError(
-                    f"第 {index + 1} 个构建变体的 apk_path 必须是字符串。"
+                    f"第 {index + 1} 个构建变体的 apk_path 必须是字符串"
                 )
 
         for index, item in enumerate(quick_actions):
 
             if not isinstance(item, dict):
                 raise ValueError(
-                    f"第 {index + 1} 个快捷指令格式不正确。"
+                    f"第 {index + 1} 个快捷指令格式不正确"
                 )
 
             if not isinstance(item.get("name"), str):
                 raise ValueError(
-                    f"第 {index + 1} 个快捷指令缺少名称。"
+                    f"第 {index + 1} 个快捷指令缺少名称"
                 )
 
             if not isinstance(item.get("cmd"), str):
                 raise ValueError(
-                    f"第 {index + 1} 个快捷指令缺少 cmd。"
+                    f"第 {index + 1} 个快捷指令缺少 cmd"
                 )
 
     # --------------------------------------------------
@@ -1282,7 +1311,7 @@ class AndroidBuildPage(QWidget):
             StyledMessageBox.warning(
                 self,
                 "提示",
-                "命令执行期间不能保存配置。"
+                "命令执行期间不能保存配置"
             )
             return False
 
@@ -1299,11 +1328,11 @@ class AndroidBuildPage(QWidget):
                 StyledMessageBox.information(
                     self,
                     "保存成功",
-                    "配置文件已保存。"
+                    "配置文件已保存"
                 )
 
                 self.append_log(
-                    "外部配置文件保存成功。"
+                    "外部配置文件保存成功"
                 )
 
             return True
@@ -1360,7 +1389,7 @@ class AndroidBuildPage(QWidget):
             StyledMessageBox.warning(
                 self,
                 "提示",
-                "命令执行期间不能导入配置。"
+                "命令执行期间不能导入配置"
             )
             return
 
@@ -1401,9 +1430,9 @@ class AndroidBuildPage(QWidget):
         result = StyledMessageBox.question(
             self,
             "确认导入",
-            "导入后将替换当前正在使用的外部配置。\n\n"
-            "当前配置会先自动备份。\n\n"
-            "内置默认 JSON 不会受到影响。\n\n"
+            "导入后将替换当前正在使用的外部配置\n\n"
+            "当前配置会先自动备份\n\n"
+            "内置默认 JSON 不会受到影响\n\n"
             "确定继续吗？",
             yes_text="确定导入",
             no_text="取消"
@@ -1431,7 +1460,7 @@ class AndroidBuildPage(QWidget):
             self.update_project_path()
             self.refresh_task_buttons()
 
-            message = "配置导入成功。"
+            message = "配置导入成功"
 
             if backup_path is not None:
                 message += (
@@ -1445,7 +1474,7 @@ class AndroidBuildPage(QWidget):
             )
 
             self.append_log(
-                "外部配置导入成功。"
+                "外部配置导入成功"
             )
 
         except OSError as exc:
@@ -1474,7 +1503,7 @@ class AndroidBuildPage(QWidget):
             StyledMessageBox.critical(
                 self,
                 "导出失败",
-                "未找到内置默认 JSON 文件：\n"
+                "未找到内置默认 JSON 文件\n"
                 f"{self.default_config_path}"
             )
             return
@@ -1501,7 +1530,7 @@ class AndroidBuildPage(QWidget):
             StyledMessageBox.information(
                 self,
                 "导出成功",
-                f"内置默认配置已导出：\n{export_path}"
+                f"内置默认配置已导出\n{export_path}"
             )
 
             self.append_log(
@@ -1561,7 +1590,7 @@ class AndroidBuildPage(QWidget):
             widget = item.widget()
 
             if widget is not None:
-                # 先隐藏控件，避免销毁前继续参与页面绘制
+                # 先隐藏控件，避免销毁前继续参与页面绘制。
                 widget.hide()
 
                 # 解除父子关系
@@ -2043,7 +2072,7 @@ class AndroidBuildPage(QWidget):
         if exit_code == 0:
 
             self.append_log("")
-            self.append_log("执行成功。")
+            self.append_log("执行成功")
 
             self.status_label.setText("执行成功")
             self.status_label.setStyleSheet(
@@ -2095,7 +2124,7 @@ class AndroidBuildPage(QWidget):
 
         if not apk_path:
             self.append_log(
-                "该构建变体没有配置 APK 输出目录。"
+                "该构建变体没有配置 APK 输出目录"
             )
             return
 
