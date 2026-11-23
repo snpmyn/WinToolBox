@@ -366,6 +366,11 @@ class ImageInfoPage(QWidget):
         self.info_scroll.setWidgetResizable(True)
 
         self.info_content = QWidget()
+        self.info_content.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding
+        )
+
         self.info_layout = QVBoxLayout(self.info_content)
         self.info_layout.setContentsMargins(0, 0, 4, 0)
         self.info_layout.setSpacing(14)
@@ -520,7 +525,7 @@ class ImageInfoPage(QWidget):
                 (
                     "DPI",
                     self.format_dpi(dpi)
-                    if isinstance(dpi, (tuple, list))
+                    if isinstance(dpi, tuple | list)
                     else "未知"
                 ),
             ])
@@ -747,13 +752,30 @@ class ImageInfoPage(QWidget):
 
         self.clear_info()
 
+        # 创建占满右侧内容区域的容器
+        empty_container = QWidget()
+        empty_container.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding
+        )
+
+        empty_layout = QVBoxLayout(empty_container)
+        empty_layout.setContentsMargins(0, 0, 0, 0)
+        empty_layout.setSpacing(0)
+
+        # 上方弹性空间
+        empty_layout.addStretch(1)
+
+        # 提示文字
         empty_label = QLabel(
-            "选择一张图片后，这里将显示详细属性信息"
+            "选择一张图片后\n这里将显示详细属性信息"
         )
 
         empty_label.setAlignment(
             Qt.AlignmentFlag.AlignCenter
         )
+
+        empty_label.setWordWrap(True)
 
         empty_label.setStyleSheet("""
             font-size: 12px;
@@ -761,8 +783,20 @@ class ImageInfoPage(QWidget):
             padding: 30px;
         """)
 
-        self.info_layout.addWidget(empty_label)
-        self.info_layout.addStretch()
+        empty_layout.addWidget(
+            empty_label,
+            0,
+            Qt.AlignmentFlag.AlignCenter
+        )
+
+        # 下方弹性空间
+        empty_layout.addStretch(1)
+
+        # 容器占据右侧全部可用空间
+        self.info_layout.addWidget(
+            empty_container,
+            1
+        )
 
     # 打开原图
     def open_image(self):
