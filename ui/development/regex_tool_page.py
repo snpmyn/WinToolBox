@@ -128,6 +128,46 @@ class RegexToolPage(QWidget):
                 r"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}",
                 "匹配常见 MAC 地址格式"
             ),
+            "中文姓名": (
+                r"[\u4e00-\u9fa5]{2,4}",
+                "匹配 2 到 4 个汉字组成的常见姓名"
+            ),
+            "银行卡号": (
+                r"(?<!\d)\d{16,19}(?!\d)",
+                "匹配 16 到 19 位银行卡号格式"
+            ),
+            "车牌号": (
+                r"[\u4e00-\u9fa5][A-Z][A-Z0-9]{5,6}",
+                "匹配常见普通汽车及新能源车牌格式"
+            ),
+            "正整数": (
+                r"(?<![\w.])[1-9]\d*(?![\w.])",
+                "匹配不以 0 开头的正整数"
+            ),
+            "小数": (
+                r"(?<![\w.])-?\d+\.\d+(?![\w.])",
+                "匹配正数或负数小数"
+            ),
+            "金额": (
+                r"(?<![\w.])(?:0|[1-9]\d*)(?:\.\d{1,2})?(?![\w.])",
+                "匹配整数或最多保留两位小数的金额格式"
+            ),
+            "HTML 标签": (
+                r"<\/?[A-Za-z][^>]*>",
+                "匹配简单 HTML 开始标签和结束标签"
+            ),
+            "Android 包名": (
+                r"\b(?:[a-zA-Z_]\w*\.)+[a-zA-Z_]\w*\b",
+                "匹配常见 Java / Android 包名"
+            ),
+            "文件扩展名": (
+                r"(?i)\.(?:apk|exe|dll|json|xml|txt|jpg|png|zip|pdf)\b",
+                "匹配常见文件扩展名"
+            ),
+            "UUID": (
+                r"\b[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\b",
+                "匹配标准 UUID 格式"
+            ),
         }
 
         self.setStyleSheet("""
@@ -579,7 +619,7 @@ class RegexToolPage(QWidget):
         sample_text = (
             "姓名：张三\n"
             "姓名：李四\n"
-            "姓名：王五\n"
+            "姓名：欧阳明\n"
             "\n"
             "手机号：13812345678\n"
             "备用手机号：15987654321\n"
@@ -587,16 +627,23 @@ class RegexToolPage(QWidget):
             "\n"
             "邮箱：zhangsan@example.com\n"
             "身份证号：610102199001011234\n"
+            "银行卡号：6222021234567890\n"
             "\n"
             "IP 地址：192.168.1.100\n"
             "MAC 地址：A1:B2:C3:D4:E5:F6\n"
+            "车牌号：陕A12345\n"
+            "新能源车牌：陕AD12345\n"
             "\n"
             "中文内容：你好，欢迎使用正则表达式工具\n"
             "数字内容：123456789\n"
             "英文内容：Hello Python Android\n"
+            "正整数：12345\n"
+            "小数：-12.56 和 3.14159\n"
+            "金额：128.50 元，100 元\n"
             "\n"
             "网站 URL：https://www.example.com/index.html\n"
             "域名：www.example.com\n"
+            "Android 包名：com.example.app\n"
             "\n"
             "邮政编码：710000\n"
             "日期：2026-11-23\n"
@@ -604,6 +651,10 @@ class RegexToolPage(QWidget):
             "时间：14:30:25\n"
             "\n"
             "QQ 号码：123456789\n"
+            "HTML 标签：<div class=\"container\">Hello</div>\n"
+            "文件名：app.apk config.json readme.txt image.png\n"
+            "\n"
+            "UUID：550e8400-e29b-41d4-a716-446655440000\n"
         )
 
         self.regex_input.setPlainText(sample_text)
