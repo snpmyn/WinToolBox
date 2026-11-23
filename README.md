@@ -2,8 +2,26 @@
 
 ## 依赖
 
+```
 pip install -r requirements.txt
+```
 
 ## 注解
 
-* noinspection DuplicatedCode
+```
+# noinspection DuplicatedCode
+```
+
+## 打包
+
+### 1. 安装 PyInstaller
+
+```
+python -m pip install pyinstaller
+```
+
+### 2. 打包 exe
+
+```
+python -m PyInstaller --onefile --windowed --name WinToolBox main.py
+```
