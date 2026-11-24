@@ -1,8 +1,13 @@
 import os
 
 import psutil
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import Qt, QUrl, QPointF
+from PySide6.QtGui import (
+    QDesktopServices,
+    QPainter,
+    QColor,
+    QPen
+)
 from PySide6.QtWidgets import (
     QDialog,
     QVBoxLayout,
@@ -83,6 +88,44 @@ def open_file_item(item):
         )
 
 
+class DownArrowLabel(QLabel):
+    """自绘下拉箭头。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.setFixedSize(24, 28)
+
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents
+        )
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+
+        painter.setRenderHint(
+            QPainter.RenderHint.Antialiasing
+        )
+
+        pen = QPen(QColor("#64748b"))
+        pen.setWidthF(1.6)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+
+        painter.setPen(pen)
+
+        center_x = self.width() / 2
+        center_y = self.height() / 2
+
+        painter.drawPolyline([
+            QPointF(center_x - 4, center_y - 1),
+            QPointF(center_x, center_y + 3),
+            QPointF(center_x + 4, center_y - 1)
+        ])
+
+        painter.end()
+
+
 class DiskScanDialog(QDialog):
 
     def __init__(self, scan_path=None, parent=None):
@@ -100,6 +143,8 @@ class DiskScanDialog(QDialog):
         self.status_label = None
         self.start_button = None
         self.partition_combo = None
+        self.partition_arrow = None
+
         self.scan_path = scan_path
         self.close_after_scan = False
 
@@ -195,9 +240,24 @@ class DiskScanDialog(QDialog):
             QComboBox {
                 min-height: 30px;
                 padding: 0 8px;
+                padding-right: 28px;
                 background-color: white;
                 border: 1px solid #e2e8f0;
                 border-radius: 5px;
+            }
+
+            QComboBox::drop-down {
+                subcontrol-origin: padding;
+                subcontrol-position: top right;
+                width: 28px;
+                border: none;
+                background: transparent;
+            }
+
+            QComboBox::down-arrow {
+                image: none;
+                width: 0px;
+                height: 0px;
             }
         """)
 
@@ -231,6 +291,18 @@ class DiskScanDialog(QDialog):
 
         self.partition_combo = QComboBox()
         self.partition_combo.setMinimumWidth(180)
+
+        # 自绘下拉箭头
+        self.partition_arrow = DownArrowLabel(
+            self.partition_combo
+        )
+
+        self.partition_arrow.move(
+            self.partition_combo.width() - self.partition_arrow.width(),
+            (self.partition_combo.height() - self.partition_arrow.height()) // 2
+        )
+
+        self.partition_combo.resizeEvent = self.combo_resize_event
 
         select_layout.addWidget(
             self.partition_combo
@@ -455,6 +527,22 @@ class DiskScanDialog(QDialog):
         )
 
         main_layout.addLayout(bottom_layout)
+
+    # ========================================================
+    # 下拉箭头位置同步
+    # ========================================================
+
+    def combo_resize_event(self, event):
+
+        QComboBox.resizeEvent(
+            self.partition_combo,
+            event
+        )
+
+        self.partition_arrow.move(
+            self.partition_combo.width() - self.partition_arrow.width(),
+            (self.partition_combo.height() - self.partition_arrow.height()) // 2
+        )
 
     # ========================================================
     # 磁盘分区
