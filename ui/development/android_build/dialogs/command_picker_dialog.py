@@ -3,6 +3,7 @@ from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
     QHBoxLayout,
+    QGridLayout,
     QFrame,
     QLabel,
     QPushButton,
@@ -124,7 +125,7 @@ class CommandPickerDialog(QDialog):
         category_scroll.setWidget(category_frame)
         main_layout.addWidget(category_scroll)
 
-        # 命令列表
+        # 命令列表：两列网格布局
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setHorizontalScrollBarPolicy(
@@ -133,12 +134,14 @@ class CommandPickerDialog(QDialog):
 
         self.list_widget = QWidget()
 
-        self.list_layout = QVBoxLayout(self.list_widget)
-
-        # 右侧增加内边距，避免列表内容贴近滚动条
+        self.list_layout = QGridLayout(self.list_widget)
         self.list_layout.setContentsMargins(2, 2, 12, 2)
+        self.list_layout.setHorizontalSpacing(10)
+        self.list_layout.setVerticalSpacing(8)
 
-        self.list_layout.setSpacing(8)
+        # 两列平均分配宽度
+        self.list_layout.setColumnStretch(0, 1)
+        self.list_layout.setColumnStretch(1, 1)
 
         self.scroll_area.setWidget(self.list_widget)
         main_layout.addWidget(self.scroll_area, 1)
@@ -150,7 +153,6 @@ class CommandPickerDialog(QDialog):
         close_button = QPushButton("关闭")
         close_button.setFixedSize(90, 34)
 
-        # 按钮文本水平、垂直居中
         close_button.setStyleSheet("""
             QPushButton {
                 text-align: center;
@@ -207,6 +209,10 @@ class CommandPickerDialog(QDialog):
 
         self.render_commands()
 
+    # --------------------------------------------------
+    # 分类选择
+    # --------------------------------------------------
+
     def select_category(self, category):
 
         self.current_category = category
@@ -217,6 +223,10 @@ class CommandPickerDialog(QDialog):
         self.render_commands()
 
         self.scroll_area.verticalScrollBar().setValue(0)
+
+    # --------------------------------------------------
+    # 清理命令列表
+    # --------------------------------------------------
 
     def clear_command_list(self):
 
@@ -233,21 +243,9 @@ class CommandPickerDialog(QDialog):
                 widget.hide()
                 widget.deleteLater()
 
-            else:
-                child_layout = item.layout()
-
-                if child_layout is not None:
-                    while child_layout.count():
-                        child_item = child_layout.takeAt(0)
-
-                        if child_item is None:
-                            continue
-
-                        child_widget = child_item.widget()
-
-                        if child_widget is not None:
-                            child_widget.hide()
-                            child_widget.deleteLater()
+    # --------------------------------------------------
+    # 渲染命令列表
+    # --------------------------------------------------
 
     def render_commands(self):
 
@@ -261,13 +259,19 @@ class CommandPickerDialog(QDialog):
                 if item[0] == self.current_category
             ]
 
-        for category, name, command, description in commands:
+        for index, (
+                category,
+                name,
+                command,
+                description
+        ) in enumerate(commands):
             card = QFrame()
             card.setObjectName("commandCard")
+
             card.setStyleSheet("""
                 QFrame#commandCard {
                     background-color: white;
-                    border: 1px solid #e8edf3;
+                    border: 1px solid #93c5fd;
                     border-radius: 7px;
                 }
             """)
@@ -276,8 +280,9 @@ class CommandPickerDialog(QDialog):
             card_layout.setContentsMargins(12, 10, 12, 10)
             card_layout.setSpacing(7)
 
-            # 名称和分类
+            # 第一行：名称、分类、右上角选择按钮
             header_layout = QHBoxLayout()
+            header_layout.setSpacing(8)
 
             name_label = QLabel(name)
             name_label.setStyleSheet("""
@@ -292,24 +297,43 @@ class CommandPickerDialog(QDialog):
             header_layout.addWidget(name_label)
 
             category_label = QLabel(category)
+            category_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             category_label.setStyleSheet("""
                 QLabel {
-                    color: #2563eb;
-                    background-color: #eff6ff;
+                    color: #c2410c;
+                    background-color: #fff7ed;
                     border-radius: 4px;
-                    padding: 3px 7px;
+                    padding: 0px 7px;
                     font-size: 10px;
+                    font-weight: bold;
                 }
             """)
             header_layout.addWidget(category_label)
+
             header_layout.addStretch()
+
+            # 选择按钮放在卡片右上角
+            select_button = QPushButton("选择")
+            select_button.setObjectName("primaryButton")
+            select_button.setFixedSize(65, 31)
+
+            select_button.setStyleSheet("""
+                QPushButton {
+                    text-align: center;
+                    padding: 0px;
+                }
+            """)
+
+            select_button.clicked.connect(
+                lambda checked=False, value=command:
+                self.choose_command(value)
+            )
+
+            header_layout.addWidget(select_button)
 
             card_layout.addLayout(header_layout)
 
-            # 命令内容
-            command_layout = QHBoxLayout()
-            command_layout.setSpacing(8)
-
+            # 第二行：命令内容
             command_label = QLabel(command)
             command_label.setTextFormat(
                 Qt.TextFormat.PlainText
@@ -330,29 +354,9 @@ class CommandPickerDialog(QDialog):
                 }
             """)
 
-            command_layout.addWidget(command_label, 1)
+            card_layout.addWidget(command_label)
 
-            select_button = QPushButton("选择")
-            select_button.setObjectName("primaryButton")
-            select_button.setFixedSize(65, 31)
-
-            # 按钮文本水平、垂直居中
-            select_button.setStyleSheet("""
-                QPushButton {
-                    text-align: center;
-                    padding: 0px;
-                }
-            """)
-
-            select_button.clicked.connect(
-                lambda checked=False, value=command:
-                self.choose_command(value)
-            )
-
-            command_layout.addWidget(select_button)
-            card_layout.addLayout(command_layout)
-
-            # 说明
+            # 第三行：说明
             description_label = QLabel(description)
             description_label.setWordWrap(True)
             description_label.setStyleSheet("""
@@ -366,9 +370,19 @@ class CommandPickerDialog(QDialog):
 
             card_layout.addWidget(description_label)
 
-            self.list_layout.addWidget(card)
+            # 两列排列
+            row = index // 2
+            column = index % 2
 
-        self.list_layout.addStretch()
+            self.list_layout.addWidget(
+                card,
+                row,
+                column
+            )
+
+    # --------------------------------------------------
+    # 选择命令
+    # --------------------------------------------------
 
     def choose_command(self, command):
 
