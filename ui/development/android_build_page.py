@@ -27,6 +27,447 @@ from PySide6.QtWidgets import (
     QTextBrowser,
 )
 
+# ==================================================
+# ADB 常用命令
+# ==================================================
+
+COMMANDS = [
+    # 设备信息
+    ("设备信息", "查看已连接设备", "adb devices -l", "列出当前连接的 Android 设备。"),
+    ("设备信息", "查看设备状态", "adb get-state", "查看当前设备连接状态。"),
+    ("设备信息", "查看设备序列号", "adb get-serialno", "获取设备序列号。"),
+    ("设备信息", "查看 Android 版本", "adb shell getprop ro.build.version.release", "获取 Android 系统版本。"),
+    ("设备信息", "查看 SDK 版本", "adb shell getprop ro.build.version.sdk", "获取 Android SDK API 级别。"),
+    ("设备信息", "查看设备型号", "adb shell getprop ro.product.model", "获取设备型号。"),
+    ("设备信息", "查看设备厂商", "adb shell getprop ro.product.manufacturer", "获取设备制造商。"),
+    ("设备信息", "查看设备品牌", "adb shell getprop ro.product.brand", "获取设备品牌。"),
+    ("设备信息", "查看系统指纹", "adb shell getprop ro.build.fingerprint", "获取系统 Build Fingerprint。"),
+    ("设备信息", "查看设备运行时间", "adb shell uptime", "查看设备开机运行时间。"),
+
+    # 应用管理
+    ("应用管理", "查看全部应用包名", "adb shell pm list packages", "列出设备上的全部应用包名。"),
+    ("应用管理", "查看第三方应用", "adb shell pm list packages -3", "只列出第三方安装的应用。"),
+    ("应用管理", "查看系统应用", "adb shell pm list packages -s", "只列出系统应用。"),
+    ("应用管理", "查看应用 APK 路径", "adb shell pm path <包名>", "将 <包名> 替换为实际包名。"),
+    ("应用管理", "查看应用详细信息", "adb shell dumpsys package <包名>", "查看指定应用的详细信息。"),
+    ("应用管理", "启动指定应用", "adb shell monkey -p <包名> 1", "将 <包名> 替换为实际包名。"),
+    ("应用管理", "强制停止应用", "adb shell am force-stop <包名>", "强制停止指定应用。"),
+    ("应用管理", "安装 APK", 'adb install "C:\\路径\\应用.apk"', "将路径替换为实际 APK 文件路径。"),
+    ("应用管理", "覆盖安装 APK", 'adb install -r "C:\\路径\\应用.apk"', "保留应用数据并覆盖安装。"),
+    ("应用管理", "卸载应用", "adb uninstall <包名>", "卸载指定应用。"),
+    ("应用管理", "清除应用数据", "adb shell pm clear <包名>", "清除指定应用的数据和缓存。"),
+
+    # 日志调试
+    ("日志调试", "实时查看日志", "adb logcat", "持续输出设备日志，使用停止按钮结束。"),
+    ("日志调试", "查看已有日志", "adb logcat -d", "导出当前日志缓冲区内容。"),
+    ("日志调试", "清空日志缓冲区", "adb logcat -c", "清除设备当前日志缓冲区。"),
+    ("日志调试", "日志显示时间", "adb logcat -v time", "以时间格式输出日志。"),
+    ("日志调试", "只看错误日志", "adb logcat *:E", "只显示 Error 及以上级别日志。"),
+    ("日志调试", "按 TAG 过滤日志", "adb logcat -s <TAG>", "将 <TAG> 替换为实际日志 TAG。"),
+    ("日志调试", "查看 Activity 信息", "adb shell dumpsys activity activities", "查看当前 Activity 任务栈等信息。"),
+    ("日志调试", "查看 Window 信息", "adb shell dumpsys window", "查看窗口和焦点相关信息。"),
+
+    # 文件操作
+    ("文件操作", "查看存储目录", "adb shell ls -la /sdcard/", "列出设备内部共享存储目录。"),
+    ("文件操作", "查看当前目录", "adb shell pwd", "查看设备 Shell 当前工作目录。"),
+    ("文件操作", "查看存储空间", "adb shell df -h", "查看设备文件系统空间使用情况。"),
+    ("文件操作", "创建目录", "adb shell mkdir -p /sdcard/test", "在设备上创建目录。"),
+    ("文件操作", "推送文件到设备", 'adb push "C:\\本地文件路径" "/sdcard/"', "将电脑文件复制到设备。"),
+    ("文件操作", "从设备拉取文件", 'adb pull "/sdcard/文件路径" "C:\\本地保存路径"', "将设备文件复制到电脑。"),
+    ("文件操作", "读取设备文件", "adb shell cat <设备文件路径>", "将路径替换为实际文件路径。"),
+    ("文件操作", "删除设备文件", "adb shell rm <设备文件路径>", "删除设备上的指定文件，请谨慎使用。"),
+
+    # 系统信息
+    ("系统信息", "查看全部系统属性", "adb shell getprop", "查看设备全部系统属性。"),
+    ("系统信息", "查看电池信息", "adb shell dumpsys battery", "查看电池状态、电量和温度等信息。"),
+    ("系统信息", "查看内存信息", "adb shell cat /proc/meminfo", "查看 Linux 内存信息。"),
+    ("系统信息", "查看应用内存", "adb shell dumpsys meminfo <包名>", "将 <包名> 替换为实际包名。"),
+    ("系统信息", "查看 CPU 信息", "adb shell cat /proc/cpuinfo", "查看 CPU 型号和核心信息。"),
+    ("系统信息", "查看 CPU 使用情况", "adb shell dumpsys cpuinfo", "查看系统进程 CPU 使用情况。"),
+    ("系统信息", "查看温控信息", "adb shell dumpsys thermalservice", "查看设备温度和温控状态。"),
+    ("系统信息", "查看电源信息", "adb shell dumpsys power", "查看电源管理相关信息。"),
+    ("系统信息", "查看服务列表", "adb shell service list", "列出系统 Binder 服务。"),
+
+    # 屏幕显示
+    ("屏幕显示", "查看屏幕分辨率", "adb shell wm size", "查看设备当前屏幕分辨率。"),
+    ("屏幕显示", "查看屏幕密度", "adb shell wm density", "查看设备当前屏幕 DPI。"),
+    ("屏幕显示", "获取屏幕截图", "adb shell screencap -p /sdcard/screen.png", "将截图保存到设备 /sdcard/screen.png。"),
+    ("屏幕显示", "拉取屏幕截图", 'adb pull /sdcard/screen.png "C:\\screen.png"', "将设备截图复制到电脑。"),
+    ("屏幕显示", "查看屏幕亮度", "adb shell settings get system screen_brightness", "读取当前屏幕亮度值。"),
+    ("屏幕显示", "开始屏幕录制", "adb shell screenrecord /sdcard/demo.mp4", "开始录屏，使用停止按钮结束。"),
+    ("屏幕显示", "发送返回键", "adb shell input keyevent 4", "模拟 Android 返回键。"),
+    ("屏幕显示", "发送 Home 键", "adb shell input keyevent 3", "模拟 Android Home 键。"),
+    ("屏幕显示", "发送电源键", "adb shell input keyevent 26", "模拟电源键，可能会改变屏幕状态。"),
+
+    # 网络信息
+    ("网络信息", "查看 IP 地址", "adb shell ip addr", "查看设备网络接口和 IP 地址。"),
+    ("网络信息", "查看路由信息", "adb shell ip route", "查看设备网络路由。"),
+    ("网络信息", "查看网络连接", "adb shell dumpsys connectivity", "查看 Android 网络连接状态。"),
+    ("网络信息", "查看端口转发", "adb forward --list", "查看当前 ADB forward 规则。"),
+    ("网络信息", "查看反向端口转发", "adb reverse --list", "查看当前 ADB reverse 规则。"),
+
+    # 进程管理
+    ("进程管理", "查看全部进程", "adb shell ps -A", "列出设备当前运行的进程。"),
+    ("进程管理", "查看进程状态", "adb shell top -n 1", "查看一次进程资源使用情况。"),
+    ("进程管理", "查看 Activity 服务", "adb shell dumpsys activity services", "查看 ActivityManager 中的服务信息。"),
+]
+
+CATEGORIES = [
+    "全部命令",
+    "设备信息",
+    "应用管理",
+    "日志调试",
+    "文件操作",
+    "系统信息",
+    "屏幕显示",
+    "网络信息",
+    "进程管理",
+]
+
+
+class CommandPickerDialog(QDialog):
+    """ADB 常用命令选择卡片"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.selected_command = ""
+        self.current_category = "全部命令"
+
+        self.setWindowTitle("选择常用命令")
+        self.resize(820, 640)
+        self.setMinimumSize(700, 500)
+
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(16, 14, 16, 14)
+        main_layout.setSpacing(12)
+
+        title = QLabel("ADB 常用命令")
+        title.setStyleSheet("""
+            QLabel {
+                color: #1e293b;
+                font-size: 16px;
+                font-weight: bold;
+                background: transparent;
+                border: none;
+            }
+        """)
+        main_layout.addWidget(title)
+
+        description = QLabel(
+            "选择命令后将自动填入命令输入框，不会立即执行"
+        )
+        description.setStyleSheet("""
+            QLabel {
+                color: #64748b;
+                font-size: 11px;
+                background: transparent;
+                border: none;
+            }
+        """)
+        main_layout.addWidget(description)
+
+        # 分类区域
+        category_scroll = QScrollArea()
+        category_scroll.setWidgetResizable(True)
+        category_scroll.setFixedHeight(54)
+        category_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        category_scroll.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+
+        category_frame = QFrame()
+        category_frame.setStyleSheet("""
+            QFrame {
+                background-color: #f8fafc;
+                border: 1px solid #e8edf3;
+                border-radius: 7px;
+            }
+        """)
+
+        category_layout = QHBoxLayout(category_frame)
+        category_layout.setContentsMargins(9, 7, 9, 7)
+        category_layout.setSpacing(6)
+
+        self.category_group = None
+        self.category_buttons = {}
+
+        for category in CATEGORIES:
+            button = QPushButton(category)
+            button.setCheckable(True)
+            button.setFixedHeight(32)
+
+            button.setStyleSheet("""
+                QPushButton {
+                    background-color: white;
+                    border: 1px solid #dce3ec;
+                    border-radius: 5px;
+                    padding: 5px 9px;
+                    color: #475569;
+                    font-size: 11px;
+                }
+
+                QPushButton:checked {
+                    background-color: #2563eb;
+                    border-color: #2563eb;
+                    color: white;
+                }
+
+                QPushButton:hover {
+                    border-color: #93c5fd;
+                }
+            """)
+
+            self.category_buttons[category] = button
+
+            button.clicked.connect(
+                lambda checked=False, value=category:
+                self.select_category(value)
+            )
+
+            category_layout.addWidget(button)
+
+        category_layout.addStretch()
+
+        self.category_buttons["全部命令"].setChecked(True)
+
+        category_scroll.setWidget(category_frame)
+        main_layout.addWidget(category_scroll)
+
+        # 命令列表
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+
+        self.list_widget = QWidget()
+
+        self.list_layout = QVBoxLayout(self.list_widget)
+
+        # 右侧增加内边距，避免列表内容贴近滚动条
+        self.list_layout.setContentsMargins(2, 2, 12, 2)
+
+        self.list_layout.setSpacing(8)
+
+        self.scroll_area.setWidget(self.list_widget)
+        main_layout.addWidget(self.scroll_area, 1)
+
+        # 底部
+        bottom_layout = QHBoxLayout()
+        bottom_layout.addStretch()
+
+        close_button = QPushButton("关闭")
+        close_button.setFixedSize(90, 34)
+
+        # 按钮文本水平、垂直居中
+        close_button.setStyleSheet("""
+            QPushButton {
+                text-align: center;
+                padding: 0px;
+            }
+        """)
+
+        close_button.clicked.connect(self.reject)
+
+        bottom_layout.addWidget(close_button)
+        main_layout.addLayout(bottom_layout)
+
+        self.setStyleSheet("""
+            QDialog {
+                background-color: #ffffff;
+                font-family: "Microsoft YaHei";
+            }
+
+            QScrollArea {
+                background: transparent;
+                border: none;
+            }
+
+            QScrollArea > QWidget > QWidget {
+                background: transparent;
+            }
+
+            QPushButton {
+                background-color: white;
+                border: 1px solid #dce3ec;
+                border-radius: 5px;
+                padding: 6px 12px;
+                color: #475569;
+            }
+
+            QPushButton:hover {
+                background-color: #eff6ff;
+                border-color: #93c5fd;
+                color: #2563eb;
+            }
+
+            QPushButton#primaryButton {
+                background-color: #2563eb;
+                color: white;
+                border: 1px solid #2563eb;
+            }
+
+            QPushButton#primaryButton:hover {
+                background-color: #1d4ed8;
+                border-color: #1d4ed8;
+                color: white;
+            }
+        """)
+
+        self.render_commands()
+
+    def select_category(self, category):
+
+        self.current_category = category
+
+        for name, button in self.category_buttons.items():
+            button.setChecked(name == category)
+
+        self.render_commands()
+
+        self.scroll_area.verticalScrollBar().setValue(0)
+
+    def clear_command_list(self):
+
+        while self.list_layout.count():
+
+            item = self.list_layout.takeAt(0)
+
+            widget = item.widget()
+
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
+
+    def render_commands(self):
+
+        self.clear_command_list()
+
+        if self.current_category == "全部命令":
+            commands = COMMANDS
+        else:
+            commands = [
+                item for item in COMMANDS
+                if item[0] == self.current_category
+            ]
+
+        for category, name, command, description in commands:
+            card = QFrame()
+            card.setObjectName("commandCard")
+            card.setStyleSheet("""
+                QFrame#commandCard {
+                    background-color: white;
+                    border: 1px solid #e8edf3;
+                    border-radius: 7px;
+                }
+            """)
+
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(12, 10, 12, 10)
+            card_layout.setSpacing(7)
+
+            # 名称和分类
+            header_layout = QHBoxLayout()
+
+            name_label = QLabel(name)
+            name_label.setStyleSheet("""
+                QLabel {
+                    color: #1e293b;
+                    font-size: 12px;
+                    font-weight: bold;
+                    background: transparent;
+                    border: none;
+                }
+            """)
+            header_layout.addWidget(name_label)
+
+            category_label = QLabel(category)
+            category_label.setStyleSheet("""
+                QLabel {
+                    color: #2563eb;
+                    background-color: #eff6ff;
+                    border-radius: 4px;
+                    padding: 3px 7px;
+                    font-size: 10px;
+                }
+            """)
+            header_layout.addWidget(category_label)
+            header_layout.addStretch()
+
+            card_layout.addLayout(header_layout)
+
+            # 命令内容
+            command_layout = QHBoxLayout()
+            command_layout.setSpacing(8)
+
+            command_label = QLabel(command)
+            command_label.setTextFormat(
+                Qt.TextFormat.PlainText
+            )
+            command_label.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse
+            )
+            command_label.setWordWrap(True)
+            command_label.setStyleSheet("""
+                QLabel {
+                    background-color: #f8fafc;
+                    border: 1px solid #edf0f4;
+                    border-radius: 4px;
+                    padding: 7px 9px;
+                    color: #334155;
+                    font-family: Consolas;
+                    font-size: 11px;
+                }
+            """)
+
+            command_layout.addWidget(command_label, 1)
+
+            select_button = QPushButton("选择")
+            select_button.setObjectName("primaryButton")
+            select_button.setFixedSize(65, 31)
+
+            # 按钮文本水平、垂直居中
+            select_button.setStyleSheet("""
+                QPushButton {
+                    text-align: center;
+                    padding: 0px;
+                }
+            """)
+
+            select_button.clicked.connect(
+                lambda checked=False, value=command:
+                self.choose_command(value)
+            )
+
+            command_layout.addWidget(select_button)
+            card_layout.addLayout(command_layout)
+
+            # 说明
+            description_label = QLabel(description)
+            description_label.setWordWrap(True)
+            description_label.setStyleSheet("""
+                QLabel {
+                    color: #94a3b8;
+                    font-size: 10px;
+                    background: transparent;
+                    border: none;
+                }
+            """)
+
+            card_layout.addWidget(description_label)
+
+            self.list_layout.addWidget(card)
+
+        self.list_layout.addStretch()
+
+    def choose_command(self, command):
+
+        self.selected_command = command
+        self.accept()
+
 
 class StyledMessageBox(QDialog):
     """自定义统一风格的消息弹框"""
@@ -373,7 +814,6 @@ class ConfigItemDialog(QDialog):
         self.name_edit = QLineEdit(name)
         self.name_edit.setPlaceholderText("请输入名称")
 
-        # 输入内容后恢复正常样式
         self.name_edit.textChanged.connect(
             lambda: self.name_edit.setStyleSheet("")
         )
@@ -382,7 +822,6 @@ class ConfigItemDialog(QDialog):
 
         self.command_edit = QLineEdit(command)
 
-        # 输入内容后恢复正常样式
         self.command_edit.textChanged.connect(
             lambda: self.command_edit.setStyleSheet("")
         )
@@ -483,7 +922,6 @@ class ConfigItemDialog(QDialog):
         name = self.name_edit.text().strip()
         command = self.command_edit.text().strip()
 
-        # 名称为空
         if not name:
             self.name_edit.setStyleSheet("""
                 QLineEdit {
@@ -497,10 +935,8 @@ class ConfigItemDialog(QDialog):
             self.name_edit.setFocus()
             return
 
-        # 名称不为空，恢复正常样式
         self.name_edit.setStyleSheet("")
 
-        # 命令为空
         if not command:
             self.command_edit.setStyleSheet("""
                 QLineEdit {
@@ -514,7 +950,6 @@ class ConfigItemDialog(QDialog):
             self.command_edit.setFocus()
             return
 
-        # 命令不为空，恢复正常样式
         self.command_edit.setStyleSheet("")
 
         self.accept()
@@ -858,6 +1293,7 @@ class AndroidBuildPage(QWidget):
         self.status_label = None
         self.run_button = None
         self.command_edit = None
+        self.select_command_button = None
         self.quick_layout = None
         self.variant_list_layout = None
         self.variant_layout = None
@@ -1137,7 +1573,6 @@ class AndroidBuildPage(QWidget):
         project_layout.setContentsMargins(12, 12, 12, 12)
         project_layout.setSpacing(10)
 
-        # 标题行：左侧标题，右侧选择目录按钮
         project_header = QHBoxLayout()
         project_header.setSpacing(6)
 
@@ -1157,7 +1592,6 @@ class AndroidBuildPage(QWidget):
 
         project_layout.addLayout(project_header)
 
-        # 项目路径：单独占据下一行
         self.project_path_edit = QLineEdit()
         self.project_path_edit.setReadOnly(True)
         project_layout.addWidget(self.project_path_edit)
@@ -1268,7 +1702,18 @@ class AndroidBuildPage(QWidget):
         command_input_layout = QHBoxLayout()
         command_input_layout.setSpacing(7)
 
+        # 选择命令按钮
+        self.select_command_button = QPushButton("选择命令")
+        self.select_command_button.setFixedHeight(36)
+        self.select_command_button.clicked.connect(
+            self.show_command_picker
+        )
+        command_input_layout.addWidget(
+            self.select_command_button
+        )
+
         self.command_edit = QLineEdit()
+        self.command_edit.setFixedHeight(36)
         self.command_edit.setPlaceholderText(
             "输入 PowerShell 命令，按回车执行..."
         )
@@ -1281,6 +1726,7 @@ class AndroidBuildPage(QWidget):
 
         self.run_button = QPushButton("执行")
         self.run_button.setObjectName("primaryButton")
+        self.run_button.setFixedHeight(36)
         self.run_button.clicked.connect(
             self.execute_custom_command
         )
@@ -1343,6 +1789,31 @@ class AndroidBuildPage(QWidget):
         main_layout.addWidget(splitter, 1)
 
     # --------------------------------------------------
+    # 常用命令选择
+    # --------------------------------------------------
+
+    def show_command_picker(self):
+
+        if self.process.state() != QProcess.ProcessState.NotRunning:
+            return
+
+        dialog = CommandPickerDialog(self)
+
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        command = dialog.selected_command
+
+        if not command:
+            return
+
+        self.command_edit.setText(command)
+        self.command_edit.setFocus()
+        self.command_edit.setCursorPosition(
+            len(command)
+        )
+
+    # --------------------------------------------------
     # 页面流程图
     # --------------------------------------------------
 
@@ -1373,17 +1844,13 @@ class AndroidBuildPage(QWidget):
         if self.config_path.is_file():
             return True
 
-        # 清空内存中的旧配置
         self.config = {}
 
-        # 清空项目目录显示
         self.project_root = self.app_root
         self.project_path_edit.clear()
 
-        # 刷新页面，移除旧的构建变体和快捷指令
         self.refresh_task_buttons()
 
-        # 记录日志
         self.append_log(
             f"配置文件不存在，已清空页面配置：{self.config_path}"
         )
@@ -1395,7 +1862,6 @@ class AndroidBuildPage(QWidget):
             "或重新导入配置文件"
         )
 
-        # 延迟弹框，让 Qt 先完成旧控件销毁和页面重绘
         QTimer.singleShot(
             0,
             lambda: StyledMessageBox.warning(
@@ -1766,13 +2232,10 @@ class AndroidBuildPage(QWidget):
 
         try:
 
-            # 先备份当前外部配置
             backup_path = self.backup_current_config()
 
-            # 替换当前配置
             self.config = new_config
 
-            # 保存新配置
             if not self.save_config(show_message=False):
                 self.config = old_config
                 self.refresh_task_buttons()
@@ -1911,13 +2374,8 @@ class AndroidBuildPage(QWidget):
             widget = item.widget()
 
             if widget is not None:
-                # 先隐藏控件，避免销毁前继续参与页面绘制。
                 widget.hide()
-
-                # 解除父子关系
                 widget.setParent(None)
-
-                # 延迟销毁控件
                 widget.deleteLater()
 
             child_layout = item.layout()
@@ -2233,7 +2691,6 @@ class AndroidBuildPage(QWidget):
 
     def execute_gradle_task(self, index):
 
-        # 每次执行前检查外部配置文件
         if not self.check_config_file_exists():
             return
 
@@ -2268,7 +2725,6 @@ class AndroidBuildPage(QWidget):
 
     def execute_quick_action(self, index):
 
-        # 每次执行前检查外部配置文件
         if not self.check_config_file_exists():
             return
 
@@ -2479,6 +2935,7 @@ class AndroidBuildPage(QWidget):
 
         self.run_button.setEnabled(not running)
         self.command_edit.setEnabled(not running)
+        self.select_command_button.setEnabled(not running)
 
         self.import_button.setEnabled(not running)
         self.export_button.setEnabled(not running)
