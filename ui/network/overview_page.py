@@ -408,9 +408,9 @@ class OverviewPage(QWidget):
             }
         """)
 
-        # 外层布局：四周留出 4px
+        # 下拉框与外层长条框左右对齐
         combo_layout = QHBoxLayout(combo_container)
-        combo_layout.setContentsMargins(4, 4, 4, 4)
+        combo_layout.setContentsMargins(0, 0, 0, 0)
         combo_layout.setSpacing(0)
 
         # 网卡下拉框
