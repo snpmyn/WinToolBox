@@ -1370,6 +1370,55 @@ class AndroidBuildPage(QWidget):
             self.append_log("快捷指令为空。")
             return
 
+        # 特殊处理：打开 APK 输出总目录
+        if name == "打开 APK 输出总目录":
+
+            apk_directory = (
+                    self.project_root
+                    / "app"
+                    / "build"
+                    / "outputs"
+                    / "apk"
+            ).resolve()
+
+            self.append_log("")
+            self.append_log("=" * 60)
+            self.append_log(
+                f"开始执行快捷指令：{name}"
+            )
+            self.append_log(
+                f"APK 输出目录：{apk_directory}"
+            )
+            self.append_log("-" * 60)
+
+            if not apk_directory.is_dir():
+                self.append_log(
+                    f"执行失败：APK 输出目录不存在或已被删除：{apk_directory}"
+                )
+
+                self.status_label.setText("执行失败")
+                self.status_label.setStyleSheet(
+                    "font-size: 11px; color: #dc2626;"
+                )
+                return
+
+            self.append_log(
+                "正在打开 APK 输出目录"
+            )
+
+            QDesktopServices.openUrl(
+                QUrl.fromLocalFile(str(apk_directory))
+            )
+
+            self.append_log("执行成功")
+
+            self.status_label.setText("执行成功")
+            self.status_label.setStyleSheet(
+                "font-size: 11px; color: #16a34a;"
+            )
+
+            return
+
         self.current_variant = None
 
         self.start_command(
