@@ -157,6 +157,67 @@ class ArrowSpinBox(QSpinBox):
         )
 
 
+# 自定义图片表格：只在图片条目区域绘制左右竖线
+class ImageTableWidget(QTableWidget):
+
+    def paintEvent(self, event):
+
+        # 先绘制原有表格内容和内部网格线
+        super().paintEvent(event)
+
+        # 没有图片条目时不绘制左右竖线
+        row_count = self.rowCount()
+
+        if row_count <= 0:
+            return
+
+        viewport = self.viewport()
+
+        if viewport.width() <= 0 or viewport.height() <= 0:
+            return
+
+        # 获取第一行和最后一行的位置
+        first_row_y = self.rowViewportPosition(0)
+
+        last_row = row_count - 1
+
+        last_row_y = (
+                self.rowViewportPosition(last_row)
+                + self.rowHeight(last_row)
+        )
+
+        # 根据可视区域裁剪，避免竖线延伸到空白区域
+        top = max(0, first_row_y)
+        bottom = min(viewport.height(), last_row_y)
+
+        if bottom <= top:
+            return
+
+        painter = QPainter(viewport)
+
+        pen = QPen(QColor("#e8edf3"))
+        pen.setWidth(1)
+
+        painter.setPen(pen)
+
+        # 只绘制图片条目区域的左右两条竖线
+        painter.drawLine(
+            0,
+            top,
+            0,
+            bottom - 1
+        )
+
+        painter.drawLine(
+            viewport.width() - 1,
+            top,
+            viewport.width() - 1,
+            bottom - 1
+        )
+
+        painter.end()
+
+
 class ImageCompressWorker(QThread):
     progress_changed = Signal(int)
 
@@ -503,8 +564,25 @@ class ImageCompressPage(QWidget):
                 gridline-color: #f1f5f9;
                 color: #475569;
                 font-size: 12px;
-                selection-background-color: #eff6ff;
-                selection-color: #2563eb;
+                selection-background-color: #dbeafe;
+                selection-color: #1d4ed8;
+            }
+
+            /* 当前窗口激活时的选中效果 */
+            QTableWidget::item:selected {
+                background-color: #dbeafe;
+                color: #1d4ed8;
+            }
+
+            QTableWidget::item:selected:active {
+                background-color: #dbeafe;
+                color: #1d4ed8;
+            }
+
+            /* 当前窗口失去焦点时的选中效果 */
+            QTableWidget::item:selected:!active {
+                background-color: #eff6ff;
+                color: #1d4ed8;
             }
 
             QHeaderView::section {
@@ -752,7 +830,8 @@ class ImageCompressPage(QWidget):
 
         list_layout.addLayout(list_header)
 
-        self.image_table = QTableWidget(0, 5)
+        # 使用自定义表格，其他配置保持不变
+        self.image_table = ImageTableWidget(0, 5)
 
         self.image_table.setHorizontalHeaderLabels([
             "图片名称",
@@ -1052,6 +1131,9 @@ class ImageCompressPage(QWidget):
             else f"没有添加新的有效图片 🟠 当前共 {len(self.image_paths)} 张"
         )
 
+        # 图片条目变化后刷新绘制
+        self.image_table.viewport().update()
+
     # 设置表格内容
     def set_table_item(self, row, column, text):
 
@@ -1091,6 +1173,9 @@ class ImageCompressPage(QWidget):
 
         self.update_count()
 
+        # 删除后刷新左右竖线
+        self.image_table.viewport().update()
+
         self.status_label.setText(
             f"已移除 {len(rows)} 张 🟠 剩余 {len(self.image_paths)} 张"
         )
@@ -1109,6 +1194,9 @@ class ImageCompressPage(QWidget):
         self.progress_label.setText("0%")
 
         self.update_count()
+
+        # 清空后刷新，左右竖线自动消失
+        self.image_table.viewport().update()
 
         self.status_label.setText(
             "已清空图片列表 🟢 剩余 0 张"
