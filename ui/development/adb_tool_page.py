@@ -203,6 +203,21 @@ class AdbToolPage(QWidget):
         self.stdout_decoder = self.create_decoder()
         self.stderr_decoder = self.create_decoder()
 
+        # -----------------------------------------------------
+        # 运行状态延迟显示
+        # -----------------------------------------------------
+
+        # 是否已经显示运行状态
+        self.running_state_visible = False
+
+        # 短命令不立即切换按钮，避免闪烁
+        self.running_state_timer = QTimer(self)
+        self.running_state_timer.setSingleShot(True)
+        self.running_state_timer.setInterval(180)
+        self.running_state_timer.timeout.connect(
+            self.show_running_state
+        )
+
         self.process = QProcess(self)
 
         self.process.setProcessChannelMode(
@@ -841,13 +856,38 @@ class AdbToolPage(QWidget):
             os.path.expanduser("~")
         )
 
-        self.set_running_state(True)
+        # -----------------------------------------------------
+        # 运行状态延迟显示
+        # -----------------------------------------------------
+
+        # 取消可能遗留的延迟任务
+        self.running_state_timer.stop()
+
+        # 本次命令尚未显示运行状态
+        self.running_state_visible = False
+
+        # 确保停止按钮处于初始状态
+        self.stop_button.setEnabled(False)
+
+        # 更新执行状态
         self.log_status_label.setText("正在执行...")
+
+        # 延迟 180ms 再切换运行按钮状态
+        self.running_state_timer.start()
 
         self.process.start(
             self.adb_path,
             arguments
         )
+
+    def show_running_state(self):
+        """命令持续运行超过 180ms，才显示运行状态。"""
+
+        if self.process.state() == QProcess.ProcessState.NotRunning:
+            return
+
+        self.running_state_visible = True
+        self.set_running_state(True)
 
     def process_started(self):
         """进程成功启动。"""
@@ -936,9 +976,16 @@ class AdbToolPage(QWidget):
     def process_finished(self, exit_code, exit_status):
         """进程结束。"""
 
-        self.flush_process_output()
+        # 取消延迟任务
+        self.running_state_timer.stop()
 
-        self.set_running_state(False)
+        # 只有真正显示过运行状态，才恢复按钮
+        if self.running_state_visible:
+            self.set_running_state(False)
+
+        self.running_state_visible = False
+
+        self.flush_process_output()
 
         if exit_status == QProcess.ExitStatus.NormalExit:
             if exit_code == 0:
@@ -984,7 +1031,16 @@ class AdbToolPage(QWidget):
         """处理 QProcess 错误。"""
 
         if error == QProcess.ProcessError.FailedToStart:
-            self.set_running_state(False)
+
+            # 取消延迟任务
+            self.running_state_timer.stop()
+
+            # 如果已经显示过运行状态，才恢复按钮
+            if self.running_state_visible:
+                self.set_running_state(False)
+
+            self.running_state_visible = False
+
             self.log_status_label.setText("启动失败")
             self.log_status_label.setProperty(
                 "status", "error"
@@ -1069,10 +1125,15 @@ class AdbToolPage(QWidget):
         self.log_output.ensureCursorVisible()
 
     def set_running_state(self, running):
-        self.execute_button.setEnabled(not running)
+        """
+        控制运行状态。
+
+        执行按钮、命令输入框、重新检测按钮保持可用。
+        是否允许重复执行由 execute_command() 中的进程状态判断控制。
+        停止按钮只在命令持续运行超过 180ms 后启用。
+        """
+
         self.stop_button.setEnabled(running)
-        self.command_edit.setEnabled(not running)
-        self.refresh_adb_button.setEnabled(not running)
 
     # ---------------------------------------------------------
     # 样式
@@ -1318,6 +1379,9 @@ class AdbToolPage(QWidget):
     # ---------------------------------------------------------
 
     def closeEvent(self, event):
+        # 关闭页面时取消延迟任务
+        self.running_state_timer.stop()
+
         if self.process.state() != QProcess.ProcessState.NotRunning:
             self.process.kill()
             self.process.waitForFinished(1000)
