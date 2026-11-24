@@ -943,6 +943,9 @@ class AdbToolPage(QWidget):
         if exit_status == QProcess.ExitStatus.NormalExit:
             if exit_code == 0:
                 self.log_status_label.setText("执行完成")
+                self.log_status_label.setProperty(
+                    "status", "success"
+                )
 
                 self.append_log(
                     f"\n[完成] 命令执行结束，退出码：{exit_code}"
@@ -950,6 +953,9 @@ class AdbToolPage(QWidget):
 
             else:
                 self.log_status_label.setText("执行异常")
+                self.log_status_label.setProperty(
+                    "status", "error"
+                )
 
                 self.append_log(
                     f"\n[异常] 命令执行结束，退出码：{exit_code}"
@@ -957,10 +963,22 @@ class AdbToolPage(QWidget):
 
         else:
             self.log_status_label.setText("进程异常结束")
+            self.log_status_label.setProperty(
+                "status", "error"
+            )
 
             self.append_log(
                 "\n[异常] ADB 进程异常结束。"
             )
+
+        # 刷新状态标签样式，使颜色立即生效。
+        self.log_status_label.style().unpolish(
+            self.log_status_label
+        )
+        self.log_status_label.style().polish(
+            self.log_status_label
+        )
+        self.log_status_label.update()
 
     def process_error(self, error):
         """处理 QProcess 错误。"""
@@ -968,6 +986,17 @@ class AdbToolPage(QWidget):
         if error == QProcess.ProcessError.FailedToStart:
             self.set_running_state(False)
             self.log_status_label.setText("启动失败")
+            self.log_status_label.setProperty(
+                "status", "error"
+            )
+
+            self.log_status_label.style().unpolish(
+                self.log_status_label
+            )
+            self.log_status_label.style().polish(
+                self.log_status_label
+            )
+            self.log_status_label.update()
 
             self.append_log(
                 f"[错误] 无法启动 ADB：{self.process.errorString()}"
@@ -1007,6 +1036,15 @@ class AdbToolPage(QWidget):
     def clear_log(self):
         self.log_output.clear()
         self.log_status_label.setText("等待执行")
+        self.log_status_label.setProperty("status", "")
+
+        self.log_status_label.style().unpolish(
+            self.log_status_label
+        )
+        self.log_status_label.style().polish(
+            self.log_status_label
+        )
+        self.log_status_label.update()
 
     def append_log(self, text, newline=True):
         """
