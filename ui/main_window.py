@@ -17,7 +17,7 @@ from ui.file.file_page import FilePage
 from ui.home_page import HomePage
 from ui.network.network_page import NetworkPage
 from ui.placeholder_page import PlaceholderPage
-from ui.system.resource_monitor_page import ResourceMonitorPage
+from ui.system.resource_monitor.resource_monitor_page import ResourceMonitorPage
 
 
 class MainWindow(QMainWindow):

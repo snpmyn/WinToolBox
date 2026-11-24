@@ -1,5 +1,6 @@
 import psutil
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QRectF
+from PySide6.QtGui import QPainter, QColor
 from PySide6.QtWidgets import (
     QApplication,
     QWidget,
@@ -14,6 +15,104 @@ from PySide6.QtWidgets import (
 
 from .dialogs.disk_scan_dialog import DiskScanDialog
 from .utils.resource_utils import format_bytes
+
+
+class RoundedProgressBar(QProgressBar):
+    """自定义圆角进度条，解决小数值时圆角消失的问题。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.bar_color = QColor("#3b82f6")
+
+        self.setRange(0, 100)
+        self.setValue(0)
+        self.setTextVisible(False)
+        self.setFixedHeight(8)
+
+        self.setStyleSheet("""
+            QProgressBar {
+                background: transparent;
+                border: none;
+            }
+        """)
+
+    def set_bar_color(self, color):
+        self.bar_color = QColor(color)
+        self.update()
+
+    def paintEvent(self, event):
+
+        painter = QPainter(self)
+        painter.setRenderHint(
+            QPainter.RenderHint.Antialiasing
+        )
+
+        rect = QRectF(self.rect())
+
+        width = rect.width()
+        height = rect.height()
+
+        if width <= 0 or height <= 0:
+            return
+
+        radius = height / 2
+
+        # 绘制圆角背景
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#edf1f5"))
+
+        painter.drawRoundedRect(
+            rect,
+            radius,
+            radius
+        )
+
+        # 获取真实进度比例
+        minimum = self.minimum()
+        maximum = self.maximum()
+
+        if maximum <= minimum:
+            return
+
+        value = self.value()
+
+        if value <= minimum:
+            return
+
+        progress_ratio = (
+                (value - minimum) / (maximum - minimum)
+        )
+
+        # 根据真实数值计算进度宽度
+        progress_width = width * progress_ratio
+
+        # 进度大于 0 时，保证填充块具有圆角显示空间
+        progress_width = max(
+            progress_width,
+            height
+        )
+
+        progress_width = min(
+            progress_width,
+            width
+        )
+
+        progress_rect = QRectF(
+            rect.left(),
+            rect.top(),
+            progress_width,
+            height
+        )
+
+        # 绘制圆角进度块
+        painter.setBrush(self.bar_color)
+
+        painter.drawRoundedRect(
+            progress_rect,
+            radius,
+            radius
+        )
 
 
 def create_card():
@@ -435,18 +534,7 @@ class ResourceMonitorPage(QWidget):
             color: {color};
         """)
 
-        progress.setStyleSheet(f"""
-            QProgressBar {{
-                background-color: #edf1f5;
-                border: none;
-                border-radius: 4px;
-            }}
-
-            QProgressBar::chunk {{
-                background-color: {color};
-                border-radius: 4px;
-            }}
-        """)
+        progress.set_bar_color(color)
 
     # 创建资源卡片
     def create_resource_card(
@@ -482,24 +570,9 @@ class ResourceMonitorPage(QWidget):
             color: #263445;
         """)
 
-        progress = QProgressBar()
-        progress.setRange(0, 100)
-        progress.setValue(0)
-        progress.setTextVisible(False)
-        progress.setFixedHeight(8)
-
-        progress.setStyleSheet(f"""
-            QProgressBar {{
-                background-color: #edf1f5;
-                border: none;
-                border-radius: 4px;
-            }}
-
-            QProgressBar::chunk {{
-                background-color: {color};
-                border-radius: 4px;
-            }}
-        """)
+        # 使用自定义圆角进度条
+        progress = RoundedProgressBar()
+        progress.set_bar_color(color)
 
         detail_label = QLabel("--")
         detail_label.setStyleSheet("""
