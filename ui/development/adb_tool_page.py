@@ -3,22 +3,90 @@ import ctypes
 import os
 import shutil
 
-from PySide6.QtCore import Qt, QProcess, QTimer
+from PySide6.QtCore import Qt, QProcess, QTimer, Signal
 from PySide6.QtGui import QFont, QTextCursor
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
     QHBoxLayout,
+    QGridLayout,
     QSplitter,
     QFrame,
     QLabel,
     QPushButton,
     QLineEdit,
     QPlainTextEdit,
-    QListWidget,
-    QListWidgetItem,
     QComboBox,
+    QScrollArea,
+    QSizePolicy,
 )
+
+
+class CommandCard(QFrame):
+    """命令库中的单个命令卡片"""
+
+    clicked = Signal(object)
+
+    def __init__(self, data, parent=None):
+        super().__init__(parent)
+
+        self.data = data
+        self.selected = False
+
+        self.setObjectName("commandCard")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Minimum
+        )
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 9, 10, 9)
+        layout.setSpacing(5)
+
+        self.name_label = QLabel(data["name"])
+        self.name_label.setObjectName("commandCardName")
+        self.name_label.setWordWrap(True)
+        self.name_label.setAlignment(
+            Qt.AlignmentFlag.AlignLeft |
+            Qt.AlignmentFlag.AlignVCenter
+        )
+        self.name_label.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Minimum
+        )
+
+        self.description_label = QLabel(data["description"])
+        self.description_label.setObjectName("commandCardDescription")
+        self.description_label.setWordWrap(True)
+        self.description_label.setAlignment(
+            Qt.AlignmentFlag.AlignLeft |
+            Qt.AlignmentFlag.AlignTop
+        )
+        self.description_label.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Minimum
+        )
+
+        layout.addWidget(self.name_label)
+        layout.addWidget(self.description_label)
+
+        self.set_selected(False)
+
+    def set_selected(self, selected):
+        self.selected = selected
+
+        self.setProperty("selected", selected)
+
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self)
+
+        super().mousePressEvent(event)
 
 
 class AdbToolPage(QWidget):
@@ -127,7 +195,10 @@ class AdbToolPage(QWidget):
         self.category_combo = None
         self.command_count_label = None
         self.command_edit = None
-        self.command_list = None
+        self.command_cards = []
+        self.command_grid_layout = None
+        self.command_grid_widget = None
+        self.command_scroll_area = None
         self.execute_button = None
         self.log_status_label = None
         self.clear_input_button = None
@@ -138,23 +209,19 @@ class AdbToolPage(QWidget):
         self.adb_path = None
         self.current_category = "全部命令"
 
-        # 分别保存标准输出和错误输出的增量解码器。
         self.stdout_decoder = self.create_decoder()
         self.stderr_decoder = self.create_decoder()
 
         self.process = QProcess(self)
 
-        # 分离标准输出和标准错误，分别读取，避免遗漏。
         self.process.setProcessChannelMode(
             QProcess.ProcessChannelMode.SeparateChannels
         )
 
-        # 标准输出
         self.process.readyReadStandardOutput.connect(
             self.read_process_output
         )
 
-        # 标准错误
         self.process.readyReadStandardError.connect(
             self.read_process_error_output
         )
@@ -197,7 +264,6 @@ class AdbToolPage(QWidget):
         if data is None or data.isEmpty():
             return b""
 
-        # PySide6 中 QByteArray.data() 通常返回 memoryview。
         raw_data = data.data()
 
         if isinstance(raw_data, memoryview):
@@ -305,15 +371,45 @@ class AdbToolPage(QWidget):
         self.command_count_label.setObjectName("subTitle")
         layout.addWidget(self.command_count_label)
 
-        self.command_list = QListWidget()
-        self.command_list.setSpacing(4)
-        self.command_list.setSelectionMode(
-            QListWidget.SelectionMode.SingleSelection
+        # 命令卡片滚动区域
+        self.command_scroll_area = QScrollArea()
+        self.command_scroll_area.setObjectName("commandScrollArea")
+        self.command_scroll_area.setWidgetResizable(True)
+        self.command_scroll_area.setFrameShape(
+            QFrame.Shape.NoFrame
         )
-        self.command_list.itemClicked.connect(
-            self.command_selected
+        self.command_scroll_area.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
-        layout.addWidget(self.command_list, 1)
+        self.command_scroll_area.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+
+        # 网格容器
+        self.command_grid_widget = QWidget()
+        self.command_grid_widget.setObjectName("commandGridWidget")
+
+        self.command_grid_layout = QGridLayout(
+            self.command_grid_widget
+        )
+        self.command_grid_layout.setContentsMargins(
+            8, 8, 8, 8
+        )
+        self.command_grid_layout.setHorizontalSpacing(8)
+        self.command_grid_layout.setVerticalSpacing(8)
+
+        # 两列等宽
+        self.command_grid_layout.setColumnStretch(0, 1)
+        self.command_grid_layout.setColumnStretch(1, 1)
+
+        self.command_scroll_area.setWidget(
+            self.command_grid_widget
+        )
+
+        layout.addWidget(
+            self.command_scroll_area,
+            1
+        )
 
         tip = QLabel(
             "提示：点击命令只会填入右侧输入框，不会自动执行。"
@@ -328,7 +424,7 @@ class AdbToolPage(QWidget):
         widget = QWidget()
 
         layout = QVBoxLayout(widget)
-        # 修改：右侧命令执行和执行输出区域整体增加 12px 左边距。
+        # 保留右侧命令执行和执行输出区域的 12px 左边距。
         layout.setContentsMargins(12, 0, 0, 0)
         layout.setSpacing(12)
 
@@ -437,26 +533,74 @@ class AdbToolPage(QWidget):
     # ---------------------------------------------------------
 
     def load_commands(self):
-        """加载内置命令列表"""
-        self.command_list.clear()
+        """加载命令卡片。"""
+
+        # 清理旧卡片
+        while self.command_grid_layout.count():
+            item = self.command_grid_layout.takeAt(0)
+            widget = item.widget()
+
+            if widget is not None:
+                widget.deleteLater()
+
+        self.command_cards.clear()
 
         for category, name, command, description in self.COMMANDS:
-            item = QListWidgetItem(name)
-
-            item.setData(Qt.ItemDataRole.UserRole, {
+            data = {
                 "category": category,
                 "name": name,
                 "command": command,
                 "description": description,
-            })
+            }
 
-            item.setToolTip(
+            card = CommandCard(data, self.command_grid_widget)
+            card.hide()
+
+            card.setToolTip(
                 f"命令：{command}\n说明：{description}"
             )
 
-            self.command_list.addItem(item)
+            card.clicked.connect(
+                self.command_selected
+            )
+
+            self.command_cards.append(card)
 
         self.filter_commands()
+
+    def rebuild_command_grid(self, visible_cards):
+        """
+        重新排列可见卡片。
+
+        每行两列。
+        QGridLayout 根据卡片内容自动计算行高，
+        不设置固定卡片高度。
+        """
+
+        # 先从布局中移除所有卡片，但不删除卡片对象。
+        while self.command_grid_layout.count():
+            self.command_grid_layout.takeAt(0)
+
+        # 两列排列
+        for index, card in enumerate(visible_cards):
+            row = index // 2
+            column = index % 2
+
+            self.command_grid_layout.addWidget(
+                card,
+                row,
+                column
+            )
+
+        # 保持两列宽度一致
+        self.command_grid_layout.setColumnStretch(0, 1)
+        self.command_grid_layout.setColumnStretch(1, 1)
+
+        # 让卡片靠上排列，不把卡片强行拉伸到整个区域高度。
+        self.command_grid_layout.setRowStretch(
+            len(visible_cards) // 2 + 1,
+            1
+        )
 
     def category_changed(self, category):
         self.current_category = category
@@ -465,11 +609,10 @@ class AdbToolPage(QWidget):
     def filter_commands(self):
         keyword = self.search_edit.text().strip().lower()
 
-        visible_count = 0
+        visible_cards = []
 
-        for index in range(self.command_list.count()):
-            item = self.command_list.item(index)
-            data = item.data(Qt.ItemDataRole.UserRole)
+        for card in self.command_cards:
+            data = card.data
 
             category_match = (
                     self.current_category == "全部命令"
@@ -489,18 +632,26 @@ class AdbToolPage(QWidget):
             keyword_match = keyword in search_text
 
             visible = category_match and keyword_match
-            item.setHidden(not visible)
+
+            card.setVisible(visible)
 
             if visible:
-                visible_count += 1
+                visible_cards.append(card)
+
+        self.rebuild_command_grid(visible_cards)
 
         self.command_count_label.setText(
-            f"共 {visible_count} 条命令"
+            f"共 {len(visible_cards)} 条命令"
         )
 
-    def command_selected(self, item):
-        data = item.data(Qt.ItemDataRole.UserRole)
+    def command_selected(self, card):
+        data = card.data
 
+        # 更新选中状态
+        for item in self.command_cards:
+            item.set_selected(item is card)
+
+        # 点击卡片只填入命令，不自动执行。
         self.command_edit.setText(data["command"])
         self.log_status_label.setText("已载入命令")
 
@@ -660,7 +811,6 @@ class AdbToolPage(QWidget):
         self.append_log(f"[执行命令] {command}")
         self.append_log("=" * 65)
 
-        # 每次执行前重置解码器。
         self.reset_decoders()
 
         self.process.setWorkingDirectory(
@@ -670,7 +820,6 @@ class AdbToolPage(QWidget):
         self.set_running_state(True)
         self.log_status_label.setText("正在执行...")
 
-        # 直接启动 adb.exe，不经过 Shell。
         self.process.start(
             self.adb_path,
             arguments
@@ -733,11 +882,9 @@ class AdbToolPage(QWidget):
     def flush_process_output(self):
         """进程结束时读取剩余数据并刷新解码器。"""
 
-        # 先读取两个通道剩余的数据。
         self.read_process_output()
         self.read_process_error_output()
 
-        # 刷新标准输出解码器。
         stdout_tail = self.stdout_decoder.decode(
             b"",
             final=True
@@ -749,7 +896,6 @@ class AdbToolPage(QWidget):
                 newline=False
             )
 
-        # 刷新标准错误解码器。
         stderr_tail = self.stderr_decoder.decode(
             b"",
             final=True
@@ -766,7 +912,6 @@ class AdbToolPage(QWidget):
     def process_finished(self, exit_code, exit_status):
         """进程结束。"""
 
-        # 最后一次读取，避免遗漏进程退出前的数据。
         self.flush_process_output()
 
         self.set_running_state(False)
@@ -994,28 +1139,50 @@ class AdbToolPage(QWidget):
                 border-color: #1d4ed8;
             }
 
-            QListWidget {
+            /* 命令卡片 */
+            QFrame#commandCard {
+                background-color: #ffffff;
+                border: 1px solid #e2e8f0;
+                border-radius: 7px;
+            }
+
+            QFrame#commandCard:hover {
+                background-color: #f8fbff;
+                border: 1px solid #93c5fd;
+            }
+
+            QFrame#commandCard[selected="true"] {
+                background-color: #eff6ff;
+                border: 1px solid #60a5fa;
+            }
+
+            QLabel#commandCardName {
+                font-size: 12px;
+                font-weight: bold;
+                color: #334155;
+                background-color: transparent;
+                border: none;
+            }
+
+            QFrame#commandCard[selected="true"] QLabel#commandCardName {
+                color: #2563eb;
+            }
+
+            QLabel#commandCardDescription {
+                font-size: 10px;
+                color: #94a3b8;
+                background-color: transparent;
+                border: none;
+            }
+
+            QScrollArea#commandScrollArea {
                 background-color: white;
                 border: 1px solid #e2e8f0;
                 border-radius: 5px;
-                padding: 5px;
-                outline: none;
             }
 
-            QListWidget::item {
-                padding: 9px 8px;
-                border-radius: 4px;
-                color: #475569;
-            }
-
-            QListWidget::item:hover {
-                background-color: #f1f5f9;
-            }
-
-            QListWidget::item:selected {
-                background-color: #eff6ff;
-                color: #2563eb;
-                border: 1px solid #bfdbfe;
+            QWidget#commandGridWidget {
+                background-color: white;
             }
 
             QPlainTextEdit {
