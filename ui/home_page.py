@@ -141,7 +141,7 @@ def create_card(icon, name, desc, icon_bg, clickable=True):
 
 
 class HomePage(QWidget):
-    # 请求切换页面，参数为 QStackedWidget 页面索引
+    # 请求切换页面，参数为 QStackedWidget 页面索引。
     page_requested = Signal(int)
 
     def __init__(self):
@@ -238,7 +238,7 @@ class HomePage(QWidget):
             border: none;
         """)
 
-        # 作者文字信息
+        # 作者信息
         info_layout = QVBoxLayout()
         info_layout.setSpacing(7)
 
@@ -262,7 +262,7 @@ class HomePage(QWidget):
         author_email = QLabel("snpmyn@126.com")
         author_email.setStyleSheet("""
             font-size: 13px;
-            color: #64748b;
+            color: #273f65;
             background: transparent;
             border: none;
         """)
