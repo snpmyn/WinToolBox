@@ -2338,6 +2338,7 @@ class AndroidBuildPage(QWidget):
         self.append_log(f"工作目录：{self.project_root}")
         self.append_log(f"执行命令：{command}")
         self.append_log("-" * 60)
+        self.append_log("")
 
         self.process.setWorkingDirectory(
             str(self.project_root)
