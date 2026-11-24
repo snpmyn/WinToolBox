@@ -45,6 +45,17 @@ def create_tree_item(node, root_size):
         f"{percent:.1f}%"
     ])
 
+    # 占用空间、占根目录比例居中
+    item.setTextAlignment(
+        1,
+        Qt.AlignmentFlag.AlignCenter
+    )
+
+    item.setTextAlignment(
+        2,
+        Qt.AlignmentFlag.AlignCenter
+    )
+
     item.setData(
         0,
         Qt.ItemDataRole.UserRole,
@@ -419,8 +430,20 @@ class DiskScanDialog(QDialog):
             "占根目录比例"
         ])
 
+        # 目录树表头三列全部居中
+        for column in range(3):
+            self.tree.headerItem().setTextAlignment(
+                column,
+                Qt.AlignmentFlag.AlignCenter
+            )
+
         self.tree.setAlternatingRowColors(True)
         self.tree.setUniformRowHeights(True)
+
+        # 隐藏横向滚动条
+        self.tree.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
 
         self.tree.setEditTriggers(
             QAbstractItemView.EditTrigger.NoEditTriggers
@@ -463,6 +486,11 @@ class DiskScanDialog(QDialog):
         self.file_table.setRowCount(0)
         self.file_table.setAlternatingRowColors(True)
 
+        # 隐藏横向滚动条
+        self.file_table.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+
         self.file_table.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows
         )
@@ -473,9 +501,7 @@ class DiskScanDialog(QDialog):
 
         # 表头三列全部居中
         for column in range(3):
-            self.file_table.horizontalHeaderItem(
-                column
-            ).setTextAlignment(
+            self.file_table.horizontalHeader().setDefaultAlignment(
                 Qt.AlignmentFlag.AlignCenter
             )
 
