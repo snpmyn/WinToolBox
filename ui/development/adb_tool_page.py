@@ -328,7 +328,8 @@ class AdbToolPage(QWidget):
         widget = QWidget()
 
         layout = QVBoxLayout(widget)
-        layout.setContentsMargins(0, 0, 0, 0)
+        # 修改：右侧命令执行和执行输出区域整体增加 12px 左边距。
+        layout.setContentsMargins(12, 0, 0, 0)
         layout.setSpacing(12)
 
         command_card = QFrame()
