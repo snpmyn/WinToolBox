@@ -1,9 +1,10 @@
+import codecs
 import ctypes
 import os
 import shutil
 
 from PySide6.QtCore import Qt, QProcess, QTimer
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QTextCursor
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
@@ -133,22 +134,81 @@ class AdbToolPage(QWidget):
         self.clear_log_button = None
         self.stop_button = None
         self.log_output = None
-        self.process = QProcess(self)
-        self.process.setProcessChannelMode(QProcess.MergedChannels)
 
         self.adb_path = None
         self.current_category = "全部命令"
-        self._initialized = False
 
-        self.process.readyReadStandardOutput.connect(self.read_process_output)
-        self.process.finished.connect(self.process_finished)
-        self.process.errorOccurred.connect(self.process_error)
+        # 分别保存标准输出和错误输出的增量解码器。
+        self.stdout_decoder = self.create_decoder()
+        self.stderr_decoder = self.create_decoder()
+
+        self.process = QProcess(self)
+
+        # 分离标准输出和标准错误，分别读取，避免遗漏。
+        self.process.setProcessChannelMode(
+            QProcess.ProcessChannelMode.SeparateChannels
+        )
+
+        # 标准输出
+        self.process.readyReadStandardOutput.connect(
+            self.read_process_output
+        )
+
+        # 标准错误
+        self.process.readyReadStandardError.connect(
+            self.read_process_error_output
+        )
+
+        self.process.started.connect(
+            self.process_started
+        )
+
+        self.process.finished.connect(
+            self.process_finished
+        )
+
+        self.process.errorOccurred.connect(
+            self.process_error
+        )
 
         self.init_ui()
         self.setup_style()
         self.load_commands()
 
-        QTimer.singleShot(300, self.check_adb_environment)
+        QTimer.singleShot(
+            300,
+            self.check_adb_environment
+        )
+
+    # ---------------------------------------------------------
+    # 解码工具
+    # ---------------------------------------------------------
+
+    @staticmethod
+    def create_decoder():
+        """创建 UTF-8 增量解码器，避免中文字符跨数据块乱码。"""
+        return codecs.getincrementaldecoder("utf-8")(
+            errors="replace"
+        )
+
+    @staticmethod
+    def qbytearray_to_bytes(data):
+        """将 PySide6 QByteArray 安全转换为 Python bytes。"""
+        if data is None or data.isEmpty():
+            return b""
+
+        # PySide6 中 QByteArray.data() 通常返回 memoryview。
+        raw_data = data.data()
+
+        if isinstance(raw_data, memoryview):
+            return raw_data.tobytes()
+
+        return bytes(raw_data)
+
+    def reset_decoders(self):
+        """每次执行新命令前重置解码器。"""
+        self.stdout_decoder = self.create_decoder()
+        self.stderr_decoder = self.create_decoder()
 
     # ---------------------------------------------------------
     # UI
@@ -159,7 +219,6 @@ class AdbToolPage(QWidget):
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(12)
 
-        # 顶部状态卡片
         header_card = QFrame()
         header_card.setObjectName("card")
 
@@ -173,7 +232,9 @@ class AdbToolPage(QWidget):
         title = QLabel("ADB 命令工具")
         title.setObjectName("pageTitle")
 
-        subtitle = QLabel("常用 Android Debug Bridge 命令查询与执行")
+        subtitle = QLabel(
+            "常用 Android Debug Bridge 命令查询与执行"
+        )
         subtitle.setObjectName("subTitle")
 
         title_layout.addWidget(title)
@@ -182,26 +243,27 @@ class AdbToolPage(QWidget):
         header_layout.addLayout(title_layout)
         header_layout.addStretch()
 
-        self.adb_status_label = QLabel("正在检测 ADB 环境...")
+        self.adb_status_label = QLabel(
+            "正在检测 ADB 环境..."
+        )
         self.adb_status_label.setObjectName("statusLabel")
 
         self.refresh_adb_button = QPushButton("重新检测")
-        self.refresh_adb_button.clicked.connect(self.check_adb_environment)
+        self.refresh_adb_button.clicked.connect(
+            self.check_adb_environment
+        )
 
         header_layout.addWidget(self.adb_status_label)
         header_layout.addWidget(self.refresh_adb_button)
 
         main_layout.addWidget(header_card)
 
-        # 主体左右分栏
-        splitter = QSplitter(Qt.Horizontal)
+        splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setChildrenCollapsible(False)
 
-        # 左侧命令库
         left_card = self.create_command_library()
         splitter.addWidget(left_card)
 
-        # 右侧执行区域
         right_widget = self.create_execute_panel()
         splitter.addWidget(right_widget)
 
@@ -224,13 +286,19 @@ class AdbToolPage(QWidget):
         layout.addWidget(title)
 
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("搜索命令名称、命令内容或说明...")
-        self.search_edit.textChanged.connect(self.filter_commands)
+        self.search_edit.setPlaceholderText(
+            "搜索命令名称、命令内容或说明..."
+        )
+        self.search_edit.textChanged.connect(
+            self.filter_commands
+        )
         layout.addWidget(self.search_edit)
 
         self.category_combo = QComboBox()
         self.category_combo.addItems(self.CATEGORIES)
-        self.category_combo.currentTextChanged.connect(self.category_changed)
+        self.category_combo.currentTextChanged.connect(
+            self.category_changed
+        )
         layout.addWidget(self.category_combo)
 
         self.command_count_label = QLabel()
@@ -239,11 +307,17 @@ class AdbToolPage(QWidget):
 
         self.command_list = QListWidget()
         self.command_list.setSpacing(4)
-        self.command_list.setSelectionMode(QListWidget.SingleSelection)
-        self.command_list.itemClicked.connect(self.command_selected)
+        self.command_list.setSelectionMode(
+            QListWidget.SelectionMode.SingleSelection
+        )
+        self.command_list.itemClicked.connect(
+            self.command_selected
+        )
         layout.addWidget(self.command_list, 1)
 
-        tip = QLabel("提示：点击命令只会填入右侧输入框，不会自动执行。")
+        tip = QLabel(
+            "提示：点击命令只会填入右侧输入框，不会自动执行。"
+        )
         tip.setObjectName("tipLabel")
         tip.setWordWrap(True)
         layout.addWidget(tip)
@@ -252,11 +326,11 @@ class AdbToolPage(QWidget):
 
     def create_execute_panel(self):
         widget = QWidget()
+
         layout = QVBoxLayout(widget)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
 
-        # 命令输入卡片
         command_card = QFrame()
         command_card.setObjectName("card")
 
@@ -272,7 +346,9 @@ class AdbToolPage(QWidget):
         self.command_edit.setPlaceholderText(
             "请输入 ADB 命令，例如：adb devices -l"
         )
-        self.command_edit.returnPressed.connect(self.execute_command)
+        self.command_edit.returnPressed.connect(
+            self.execute_command
+        )
         command_layout.addWidget(self.command_edit)
 
         button_layout = QHBoxLayout()
@@ -280,14 +356,20 @@ class AdbToolPage(QWidget):
 
         self.execute_button = QPushButton("执行命令")
         self.execute_button.setObjectName("primaryButton")
-        self.execute_button.clicked.connect(self.execute_command)
+        self.execute_button.clicked.connect(
+            self.execute_command
+        )
 
         self.stop_button = QPushButton("停止执行")
         self.stop_button.setEnabled(False)
-        self.stop_button.clicked.connect(self.stop_command)
+        self.stop_button.clicked.connect(
+            self.stop_command
+        )
 
         self.clear_input_button = QPushButton("清空输入")
-        self.clear_input_button.clicked.connect(self.command_edit.clear)
+        self.clear_input_button.clicked.connect(
+            self.command_edit.clear
+        )
 
         button_layout.addWidget(self.execute_button)
         button_layout.addWidget(self.stop_button)
@@ -304,7 +386,6 @@ class AdbToolPage(QWidget):
 
         layout.addWidget(command_card)
 
-        # 日志卡片
         log_card = QFrame()
         log_card.setObjectName("card")
 
@@ -321,7 +402,9 @@ class AdbToolPage(QWidget):
         self.log_status_label.setObjectName("statusLabel")
 
         self.clear_log_button = QPushButton("清空日志")
-        self.clear_log_button.clicked.connect(self.clear_log)
+        self.clear_log_button.clicked.connect(
+            self.clear_log
+        )
 
         log_header.addWidget(log_title)
         log_header.addStretch()
@@ -335,8 +418,12 @@ class AdbToolPage(QWidget):
         self.log_output.setPlaceholderText(
             "ADB 命令执行结果将在这里显示..."
         )
-        self.log_output.setFont(QFont("Consolas", 10))
-        self.log_output.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self.log_output.setFont(
+            QFont("Consolas", 10)
+        )
+        self.log_output.setLineWrapMode(
+            QPlainTextEdit.LineWrapMode.NoWrap
+        )
 
         log_layout.addWidget(self.log_output, 1)
 
@@ -354,7 +441,8 @@ class AdbToolPage(QWidget):
 
         for category, name, command, description in self.COMMANDS:
             item = QListWidgetItem(name)
-            item.setData(Qt.UserRole, {
+
+            item.setData(Qt.ItemDataRole.UserRole, {
                 "category": category,
                 "name": name,
                 "command": command,
@@ -380,7 +468,7 @@ class AdbToolPage(QWidget):
 
         for index in range(self.command_list.count()):
             item = self.command_list.item(index)
-            data = item.data(Qt.UserRole)
+            data = item.data(Qt.ItemDataRole.UserRole)
 
             category_match = (
                     self.current_category == "全部命令"
@@ -410,7 +498,7 @@ class AdbToolPage(QWidget):
         )
 
     def command_selected(self, item):
-        data = item.data(Qt.UserRole)
+        data = item.data(Qt.ItemDataRole.UserRole)
 
         self.command_edit.setText(data["command"])
         self.log_status_label.setText("已载入命令")
@@ -420,6 +508,9 @@ class AdbToolPage(QWidget):
     # ---------------------------------------------------------
 
     def check_adb_environment(self):
+        if self.process.state() != QProcess.ProcessState.NotRunning:
+            return
+
         self.adb_path = (
                 shutil.which("adb")
                 or shutil.which("adb.exe")
@@ -429,11 +520,20 @@ class AdbToolPage(QWidget):
             self.adb_status_label.setText(
                 f"ADB 已就绪：{self.adb_path}"
             )
-            self.adb_status_label.setProperty("status", "success")
-            self.append_log(f"[环境检测] 已找到 ADB：{self.adb_path}")
+            self.adb_status_label.setProperty(
+                "status", "success"
+            )
+
+            self.append_log(
+                f"[环境检测] 已找到 ADB：{self.adb_path}"
+            )
+
         else:
             self.adb_status_label.setText("未找到 ADB")
-            self.adb_status_label.setProperty("status", "error")
+            self.adb_status_label.setProperty(
+                "status", "error"
+            )
+
             self.append_log(
                 "[环境检测] 未找到 adb.exe。\n"
                 "请安装 Android SDK Platform-Tools，"
@@ -451,15 +551,16 @@ class AdbToolPage(QWidget):
         )
 
     # ---------------------------------------------------------
-    # 命令解析与执行
+    # 命令解析
     # ---------------------------------------------------------
 
     @staticmethod
     def parse_windows_command(command):
         """
         使用 Windows CommandLineToArgvW 解析命令行。
-        可以正确处理带空格的 Windows 文件路径。
+        支持带空格的 Windows 文件路径。
         """
+
         if os.name == "nt":
             shell32 = ctypes.windll.shell32
             kernel32 = ctypes.windll.kernel32
@@ -468,14 +569,19 @@ class AdbToolPage(QWidget):
                 ctypes.c_wchar_p,
                 ctypes.POINTER(ctypes.c_int),
             ]
+
             shell32.CommandLineToArgvW.restype = (
                 ctypes.POINTER(ctypes.c_wchar_p)
             )
 
-            kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+            kernel32.LocalFree.argtypes = [
+                ctypes.c_void_p
+            ]
+
             kernel32.LocalFree.restype = ctypes.c_void_p
 
             argc = ctypes.c_int(0)
+
             argv = shell32.CommandLineToArgvW(
                 command,
                 ctypes.byref(argc)
@@ -485,18 +591,26 @@ class AdbToolPage(QWidget):
                 raise ValueError("命令参数解析失败")
 
             try:
-                return [argv[i] for i in range(argc.value)]
+                return [
+                    argv[index]
+                    for index in range(argc.value)
+                ]
+
             finally:
                 kernel32.LocalFree(
                     ctypes.cast(argv, ctypes.c_void_p)
                 )
 
-        # 非 Windows 环境的备用解析方式
         import shlex
+
         return shlex.split(command)
 
+    # ---------------------------------------------------------
+    # 命令执行
+    # ---------------------------------------------------------
+
     def execute_command(self):
-        if self.process.state() != QProcess.NotRunning:
+        if self.process.state() != QProcess.ProcessState.NotRunning:
             return
 
         command = self.command_edit.text().strip()
@@ -517,28 +631,36 @@ class AdbToolPage(QWidget):
 
         try:
             arguments = self.parse_windows_command(command)
+
         except Exception as exc:
-            self.append_log(f"[错误] 命令解析失败：{exc}")
+            self.append_log(
+                f"[错误] 命令解析失败：{exc}"
+            )
             self.log_status_label.setText("解析失败")
             return
 
         if not arguments:
             return
 
-        # 允许输入 adb xxx，也允许直接输入 shell xxx
+        # 允许输入 adb xxx，也允许省略 adb 前缀。
         first = os.path.basename(arguments[0]).lower()
 
         if first in ("adb", "adb.exe"):
             arguments = arguments[1:]
 
         if not arguments:
-            self.append_log("[错误] 请在 adb 后面输入具体命令参数。")
+            self.append_log(
+                "[错误] 请在 adb 后面输入具体命令参数。"
+            )
             return
 
         self.append_log("")
         self.append_log("=" * 65)
         self.append_log(f"[执行命令] {command}")
         self.append_log("=" * 65)
+
+        # 每次执行前重置解码器。
+        self.reset_decoders()
 
         self.process.setWorkingDirectory(
             os.path.expanduser("~")
@@ -547,50 +669,153 @@ class AdbToolPage(QWidget):
         self.set_running_state(True)
         self.log_status_label.setText("正在执行...")
 
-        self.process.start(self.adb_path, arguments)
+        # 直接启动 adb.exe，不经过 Shell。
+        self.process.start(
+            self.adb_path,
+            arguments
+        )
 
-        if not self.process.waitForStarted(1500):
-            self.set_running_state(False)
-            self.log_status_label.setText("启动失败")
-            self.append_log(
-                f"[错误] ADB 启动失败：{self.process.errorString()}"
-            )
+    def process_started(self):
+        """进程成功启动。"""
+        self.log_status_label.setText("正在执行...")
+
+    # ---------------------------------------------------------
+    # 输出读取
+    # ---------------------------------------------------------
 
     def read_process_output(self):
+        """读取标准输出。"""
         data = self.process.readAllStandardOutput()
 
         if data.isEmpty():
             return
 
-        output = bytes(data.data()).decode("utf-8", errors="replace")
-        self.append_log(output, newline=False)
+        raw_data = self.qbytearray_to_bytes(data)
+
+        if not raw_data:
+            return
+
+        output = self.stdout_decoder.decode(
+            raw_data,
+            final=False
+        )
+
+        if output:
+            self.append_log(
+                output,
+                newline=False
+            )
+
+    def read_process_error_output(self):
+        """读取标准错误输出。"""
+        data = self.process.readAllStandardError()
+
+        if data.isEmpty():
+            return
+
+        raw_data = self.qbytearray_to_bytes(data)
+
+        if not raw_data:
+            return
+
+        output = self.stderr_decoder.decode(
+            raw_data,
+            final=False
+        )
+
+        if output:
+            self.append_log(
+                output,
+                newline=False
+            )
+
+    def flush_process_output(self):
+        """进程结束时读取剩余数据并刷新解码器。"""
+
+        # 先读取两个通道剩余的数据。
+        self.read_process_output()
+        self.read_process_error_output()
+
+        # 刷新标准输出解码器。
+        stdout_tail = self.stdout_decoder.decode(
+            b"",
+            final=True
+        )
+
+        if stdout_tail:
+            self.append_log(
+                stdout_tail,
+                newline=False
+            )
+
+        # 刷新标准错误解码器。
+        stderr_tail = self.stderr_decoder.decode(
+            b"",
+            final=True
+        )
+
+        if stderr_tail:
+            self.append_log(
+                stderr_tail,
+                newline=False
+            )
+
+        self.reset_decoders()
 
     def process_finished(self, exit_code, exit_status):
-        self.read_process_output()
+        """进程结束。"""
+
+        # 最后一次读取，避免遗漏进程退出前的数据。
+        self.flush_process_output()
 
         self.set_running_state(False)
 
-        if exit_status == QProcess.NormalExit:
+        if exit_status == QProcess.ExitStatus.NormalExit:
             if exit_code == 0:
                 self.log_status_label.setText("执行完成")
+
                 self.append_log(
                     f"\n[完成] 命令执行结束，退出码：{exit_code}"
                 )
+
             else:
                 self.log_status_label.setText("执行异常")
+
                 self.append_log(
                     f"\n[异常] 命令执行结束，退出码：{exit_code}"
                 )
+
         else:
             self.log_status_label.setText("进程异常结束")
-            self.append_log("\n[异常] ADB 进程异常结束。")
+
+            self.append_log(
+                "\n[异常] ADB 进程异常结束。"
+            )
 
     def process_error(self, error):
-        if error == QProcess.FailedToStart:
+        """处理 QProcess 错误。"""
+
+        if error == QProcess.ProcessError.FailedToStart:
             self.set_running_state(False)
             self.log_status_label.setText("启动失败")
+
             self.append_log(
                 f"[错误] 无法启动 ADB：{self.process.errorString()}"
+            )
+
+        elif error == QProcess.ProcessError.Crashed:
+            self.append_log(
+                f"[错误] ADB 进程崩溃：{self.process.errorString()}"
+            )
+
+        elif error == QProcess.ProcessError.ReadError:
+            self.append_log(
+                f"[错误] 读取 ADB 输出失败：{self.process.errorString()}"
+            )
+
+        elif error == QProcess.ProcessError.WriteError:
+            self.append_log(
+                f"[错误] 写入 ADB 进程失败：{self.process.errorString()}"
             )
 
     # ---------------------------------------------------------
@@ -598,29 +823,42 @@ class AdbToolPage(QWidget):
     # ---------------------------------------------------------
 
     def stop_command(self):
-        if self.process.state() == QProcess.NotRunning:
+        if self.process.state() == QProcess.ProcessState.NotRunning:
             return
 
-        self.append_log("\n[操作] 正在停止命令...")
-        self.process.kill()
+        self.append_log(
+            "\n[操作] 正在停止命令..."
+        )
 
         self.log_status_label.setText("正在停止...")
+
+        self.process.kill()
 
     def clear_log(self):
         self.log_output.clear()
         self.log_status_label.setText("等待执行")
 
     def append_log(self, text, newline=True):
-        if newline:
-            self.log_output.appendPlainText(text)
-        else:
-            cursor = self.log_output.textCursor()
-            cursor.movePosition(cursor.End)
-            cursor.insertText(text)
-            self.log_output.setTextCursor(cursor)
+        """
+        追加日志。
 
-        scrollbar = self.log_output.verticalScrollBar()
-        scrollbar.setValue(scrollbar.maximum())
+        newline=True：作为完整日志行追加。
+        newline=False：按原始内容追加，不额外插入换行。
+        """
+
+        cursor = self.log_output.textCursor()
+
+        cursor.movePosition(
+            QTextCursor.MoveOperation.End
+        )
+
+        if newline:
+            cursor.insertText(text + "\n")
+        else:
+            cursor.insertText(text)
+
+        self.log_output.setTextCursor(cursor)
+        self.log_output.ensureCursorVisible()
 
     def set_running_state(self, running):
         self.execute_button.setEnabled(not running)
@@ -633,7 +871,9 @@ class AdbToolPage(QWidget):
     # ---------------------------------------------------------
 
     def setup_style(self):
-        self.setFont(QFont("Microsoft YaHei", 9))
+        self.setFont(
+            QFont("Microsoft YaHei", 9)
+        )
 
         self.setStyleSheet("""
             QWidget {
@@ -841,7 +1081,7 @@ class AdbToolPage(QWidget):
     # ---------------------------------------------------------
 
     def closeEvent(self, event):
-        if self.process.state() != QProcess.NotRunning:
+        if self.process.state() != QProcess.ProcessState.NotRunning:
             self.process.kill()
             self.process.waitForFinished(1000)
 
