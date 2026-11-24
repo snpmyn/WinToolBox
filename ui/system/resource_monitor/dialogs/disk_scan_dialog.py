@@ -234,7 +234,6 @@ class DiskScanDialog(QDialog):
             QTabBar::tab:selected {
                 color: #2563eb;
                 font-weight: bold;
-                border-bottom: 2px solid #2563eb;
             }
 
             QComboBox {
@@ -471,6 +470,14 @@ class DiskScanDialog(QDialog):
         self.file_table.setEditTriggers(
             QAbstractItemView.EditTrigger.NoEditTriggers
         )
+
+        # 表头三列全部居中
+        for column in range(3):
+            self.file_table.horizontalHeaderItem(
+                column
+            ).setTextAlignment(
+                Qt.AlignmentFlag.AlignCenter
+            )
 
         self.file_table.horizontalHeader().setSectionResizeMode(
             0,
@@ -890,6 +897,19 @@ class DiskScanDialog(QDialog):
 
             folder_item = QTableWidgetItem(
                 os.path.dirname(path)
+            )
+
+            # 三列数据全部居中
+            path_item.setTextAlignment(
+                Qt.AlignmentFlag.AlignCenter
+            )
+
+            size_item.setTextAlignment(
+                Qt.AlignmentFlag.AlignCenter
+            )
+
+            folder_item.setTextAlignment(
+                Qt.AlignmentFlag.AlignCenter
             )
 
             path_item.setData(
