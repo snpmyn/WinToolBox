@@ -41,35 +41,25 @@ class CommandCard(QFrame):
         )
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 9, 10, 9)
-        layout.setSpacing(5)
+        layout.setContentsMargins(10, 12, 10, 12)
+        layout.setSpacing(0)
 
+        # 只保留一级命令名称
         self.name_label = QLabel(data["name"])
         self.name_label.setObjectName("commandCardName")
         self.name_label.setWordWrap(True)
+
+        # 水平、垂直均居中
         self.name_label.setAlignment(
-            Qt.AlignmentFlag.AlignLeft |
-            Qt.AlignmentFlag.AlignVCenter
+            Qt.AlignmentFlag.AlignCenter
         )
+
         self.name_label.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Minimum
         )
 
-        self.description_label = QLabel(data["description"])
-        self.description_label.setObjectName("commandCardDescription")
-        self.description_label.setWordWrap(True)
-        self.description_label.setAlignment(
-            Qt.AlignmentFlag.AlignLeft |
-            Qt.AlignmentFlag.AlignTop
-        )
-        self.description_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Minimum
-        )
-
         layout.addWidget(self.name_label)
-        layout.addWidget(self.description_label)
 
         self.set_selected(False)
 
@@ -199,6 +189,7 @@ class AdbToolPage(QWidget):
         self.command_grid_layout = None
         self.command_grid_widget = None
         self.command_scroll_area = None
+        self.command_scroll_frame = None
         self.execute_button = None
         self.log_status_label = None
         self.clear_input_button = None
@@ -371,9 +362,31 @@ class AdbToolPage(QWidget):
         self.command_count_label.setObjectName("subTitle")
         layout.addWidget(self.command_count_label)
 
+        # -----------------------------------------------------
         # 命令卡片滚动区域
+        # -----------------------------------------------------
+
+        # 外层固定方框，负责显示边框。
+        self.command_scroll_frame = QFrame()
+        self.command_scroll_frame.setObjectName(
+            "commandScrollFrame"
+        )
+
+        frame_layout = QVBoxLayout(
+            self.command_scroll_frame
+        )
+
+        # 关键：滚动区域与外框四周保持固定距离。
+        frame_layout.setContentsMargins(
+            8, 8, 8, 8
+        )
+        frame_layout.setSpacing(0)
+
+        # 内层滚动区域，不再绘制边框。
         self.command_scroll_area = QScrollArea()
-        self.command_scroll_area.setObjectName("commandScrollArea")
+        self.command_scroll_area.setObjectName(
+            "commandScrollArea"
+        )
         self.command_scroll_area.setWidgetResizable(True)
         self.command_scroll_area.setFrameShape(
             QFrame.Shape.NoFrame
@@ -387,13 +400,17 @@ class AdbToolPage(QWidget):
 
         # 网格容器
         self.command_grid_widget = QWidget()
-        self.command_grid_widget.setObjectName("commandGridWidget")
+        self.command_grid_widget.setObjectName(
+            "commandGridWidget"
+        )
 
         self.command_grid_layout = QGridLayout(
             self.command_grid_widget
         )
+
+        # 外框已经负责留白，这里不再重复设置边距。
         self.command_grid_layout.setContentsMargins(
-            8, 8, 8, 8
+            0, 0, 0, 0
         )
         self.command_grid_layout.setHorizontalSpacing(8)
         self.command_grid_layout.setVerticalSpacing(8)
@@ -406,8 +423,12 @@ class AdbToolPage(QWidget):
             self.command_grid_widget
         )
 
+        frame_layout.addWidget(
+            self.command_scroll_area
+        )
+
         layout.addWidget(
-            self.command_scroll_area,
+            self.command_scroll_frame,
             1
         )
 
@@ -553,7 +574,10 @@ class AdbToolPage(QWidget):
                 "description": description,
             }
 
-            card = CommandCard(data, self.command_grid_widget)
+            card = CommandCard(
+                data,
+                self.command_grid_widget
+            )
             card.hide()
 
             card.setToolTip(
@@ -1175,10 +1199,17 @@ class AdbToolPage(QWidget):
                 border: none;
             }
 
-            QScrollArea#commandScrollArea {
+            /* 滚动区域外框：边框固定，不随内容滚动 */
+            QFrame#commandScrollFrame {
                 background-color: white;
                 border: 1px solid #e2e8f0;
                 border-radius: 5px;
+            }
+
+            /* 内层滚动区域不再绘制边框 */
+            QScrollArea#commandScrollArea {
+                background-color: white;
+                border: none;
             }
 
             QWidget#commandGridWidget {
