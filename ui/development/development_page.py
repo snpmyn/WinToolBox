@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QFrame
 )
 
-from ui.development.android_build_page import AndroidBuildPage
+from ui.development.android_build.android_build_page import AndroidBuildPage
 from ui.development.base64_tool_page import Base64ToolPage
 from ui.development.hash_tool_page import HashToolPage
 from ui.development.json_tool_page import JsonToolPage

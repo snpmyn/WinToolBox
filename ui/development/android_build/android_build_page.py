@@ -9,7 +9,8 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QFrame, QLabel,
     QPushButton, QLineEdit, QPlainTextEdit, QSplitter, QFileDialog,
-    QScrollArea, QDialog, QMessageBox, )
+    QScrollArea, QDialog, QMessageBox,
+)
 
 from .dialogs import (
     CommandPickerDialog, StyledMessageBox, ConfigItemDialog,
@@ -31,6 +32,7 @@ class AndroidBuildPage(QWidget):
         self.run_button = None
         self.command_edit = None
         self.select_command_button = None
+        self.clear_command_button = None
         self.quick_layout = None
         self.variant_list_layout = None
         self.variant_layout = None
@@ -438,7 +440,7 @@ class AndroidBuildPage(QWidget):
         command_input_layout.setSpacing(7)
 
         # 选择命令按钮
-        self.select_command_button = QPushButton("选择命令")
+        self.select_command_button = QPushButton("选择")
         self.select_command_button.setFixedHeight(36)
         self.select_command_button.clicked.connect(
             self.show_command_picker
@@ -459,6 +461,17 @@ class AndroidBuildPage(QWidget):
             self.command_edit, 1
         )
 
+        # 清空按钮
+        self.clear_command_button = QPushButton("清空")
+        self.clear_command_button.setFixedHeight(36)
+        self.clear_command_button.clicked.connect(
+            self.command_edit.clear
+        )
+        command_input_layout.addWidget(
+            self.clear_command_button
+        )
+
+        # 执行按钮
         self.run_button = QPushButton("执行")
         self.run_button.setObjectName("primaryButton")
         self.run_button.setFixedHeight(36)
@@ -982,6 +995,9 @@ class AndroidBuildPage(QWidget):
         while layout.count():
 
             item = layout.takeAt(0)
+
+            if item is None:
+                continue
 
             widget = item.widget()
 
@@ -1529,6 +1545,7 @@ class AndroidBuildPage(QWidget):
         self.run_button.setEnabled(not running)
         self.command_edit.setEnabled(not running)
         self.select_command_button.setEnabled(not running)
+        self.clear_command_button.setEnabled(not running)
 
         self.import_button.setEnabled(not running)
         self.export_button.setEnabled(not running)
