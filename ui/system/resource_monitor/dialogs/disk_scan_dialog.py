@@ -1,12 +1,19 @@
 import os
 
 import psutil
-from PySide6.QtCore import Qt, QUrl, QPointF
+from PySide6.QtCore import (
+    Qt,
+    QUrl,
+    QPointF,
+    QRectF,
+    QTimer
+)
 from PySide6.QtGui import (
     QDesktopServices,
     QPainter,
     QColor,
-    QPen
+    QPen,
+    QPainterPath
 )
 from PySide6.QtWidgets import (
     QDialog,
@@ -97,6 +104,146 @@ def open_file_item(item):
         QDesktopServices.openUrl(
             QUrl.fromLocalFile(folder)
         )
+
+
+class RoundedProgressBar(QProgressBar):
+    """自定义圆角进度条，支持圆角忙碌动画。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.setFixedHeight(8)
+        self.setTextVisible(False)
+
+        self.chunk_width_ratio = 0.3
+        self.chunk_x = 0
+        self.chunk_direction = 1
+        self.chunk_speed = 3
+
+        self.animation_timer = QTimer(self)
+        self.animation_timer.setInterval(16)
+        self.animation_timer.timeout.connect(
+            self.update_animation
+        )
+
+    def setRange(self, minimum, maximum):
+
+        super().setRange(minimum, maximum)
+
+        # 0, 0 表示忙碌模式
+        if minimum == 0 and maximum == 0:
+
+            self.chunk_x = -self.width() * self.chunk_width_ratio
+            self.chunk_direction = 1
+
+            if not self.animation_timer.isActive():
+                self.animation_timer.start()
+
+        else:
+
+            self.animation_timer.stop()
+            self.chunk_x = 0
+
+        self.update()
+
+    def update_animation(self):
+
+        chunk_width = self.width() * self.chunk_width_ratio
+
+        self.chunk_x += (
+                self.chunk_speed * self.chunk_direction
+        )
+
+        # 从左向右流动，到达右侧后重新从左侧开始
+        if self.chunk_x > self.width():
+            self.chunk_x = -chunk_width
+
+        self.update()
+
+    def paintEvent(self, event):
+
+        painter = QPainter(self)
+
+        painter.setRenderHint(
+            QPainter.RenderHint.Antialiasing
+        )
+
+        rect = QRectF(self.rect()).adjusted(
+            0.5,
+            0.5,
+            -0.5,
+            -0.5
+        )
+
+        radius = rect.height() / 2
+
+        # 绘制灰色圆角轨道
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#e2e8f0"))
+
+        painter.drawRoundedRect(
+            rect,
+            radius,
+            radius
+        )
+
+        # 创建圆角裁剪区域
+        clip_path = QPainterPath()
+
+        clip_path.addRoundedRect(
+            rect,
+            radius,
+            radius
+        )
+
+        painter.setClipPath(clip_path)
+
+        # 忙碌模式
+        if self.minimum() == 0 and self.maximum() == 0:
+
+            chunk_width = (
+                    rect.width() * self.chunk_width_ratio
+            )
+
+            chunk_rect = QRectF(
+                self.chunk_x,
+                rect.top(),
+                chunk_width,
+                rect.height()
+            )
+
+        else:
+
+            # 普通进度模式
+            value_range = (
+                    self.maximum() - self.minimum()
+            )
+
+            if value_range <= 0:
+                painter.end()
+                return
+
+            ratio = (
+                            self.value() - self.minimum()
+                    ) / value_range
+
+            chunk_rect = QRectF(
+                rect.left(),
+                rect.top(),
+                rect.width() * ratio,
+                rect.height()
+            )
+
+        # 绘制蓝色圆角进度块
+        painter.setBrush(QColor("#3b82f6"))
+
+        painter.drawRoundedRect(
+            chunk_rect,
+            radius,
+            radius
+        )
+
+        painter.end()
 
 
 class DownArrowLabel(QLabel):
@@ -382,24 +529,9 @@ class DiskScanDialog(QDialog):
             self.status_label
         )
 
-        self.progress_bar = QProgressBar()
+        self.progress_bar = RoundedProgressBar()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
-        self.progress_bar.setTextVisible(False)
-        self.progress_bar.setFixedHeight(8)
-
-        self.progress_bar.setStyleSheet("""
-            QProgressBar {
-                background-color: #e2e8f0;
-                border: none;
-                border-radius: 4px;
-            }
-
-            QProgressBar::chunk {
-                background-color: #3b82f6;
-                border-radius: 4px;
-            }
-        """)
 
         progress_layout.addWidget(
             self.progress_bar
@@ -500,10 +632,9 @@ class DiskScanDialog(QDialog):
         )
 
         # 表头三列全部居中
-        for column in range(3):
-            self.file_table.horizontalHeader().setDefaultAlignment(
-                Qt.AlignmentFlag.AlignCenter
-            )
+        self.file_table.horizontalHeader().setDefaultAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
 
         self.file_table.horizontalHeader().setSectionResizeMode(
             0,
@@ -705,7 +836,7 @@ class DiskScanDialog(QDialog):
         self.tree.clear()
         self.file_table.setRowCount(0)
 
-        # 扫描总量未知，使用忙碌进度条
+        # 扫描总量未知，使用自定义忙碌进度条
         self.progress_bar.setRange(0, 0)
 
         self.status_label.setText(
@@ -786,7 +917,7 @@ class DiskScanDialog(QDialog):
         if result["cancelled"]:
 
             self.status_label.setText(
-                "扫描已取消，以下为已完成部分的统计结果"
+                "扫描已取消 🟢 以下为已完成部分的统计结果"
             )
 
         else:
@@ -817,7 +948,7 @@ class DiskScanDialog(QDialog):
         self.cancel_button.setEnabled(False)
 
         self.status_label.setText(
-            f"扫描失败：{error}"
+            f"扫描失败 🔴 {error}"
         )
 
         # 窗口关闭统一交给 on_worker_finished 处理
