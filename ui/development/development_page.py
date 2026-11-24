@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QFrame
 )
 
+from ui.development.adb_tool_page import AdbToolPage
 from ui.development.android_build_page import AndroidBuildPage
 from ui.development.base64_tool_page import Base64ToolPage
 from ui.development.hash_tool_page import HashToolPage
@@ -97,6 +98,7 @@ class DevelopmentPage(QWidget):
             ("📝", "XML 工具", XmlToolPage()),
             ("🧩", "正则表达式", RegexToolPage()),
             ("🤖", "Android 编译", AndroidBuildPage()),
+            ("📱", "ADB 工具", AdbToolPage()),
         ]
 
         for index, (icon, name, page) in enumerate(self.tools):
