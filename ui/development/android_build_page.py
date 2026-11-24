@@ -1137,29 +1137,30 @@ class AndroidBuildPage(QWidget):
         project_layout.setContentsMargins(12, 12, 12, 12)
         project_layout.setSpacing(10)
 
+        # 标题行：左侧标题，右侧选择目录按钮
+        project_header = QHBoxLayout()
+        project_header.setSpacing(6)
+
         project_title = QLabel("Android 项目")
         project_title.setStyleSheet(
             "font-weight: bold; font-size: 14px;"
         )
-        project_layout.addWidget(project_title)
+        project_header.addWidget(project_title)
 
-        project_path_layout = QHBoxLayout()
-        project_path_layout.setSpacing(6)
-
-        self.project_path_edit = QLineEdit()
-        self.project_path_edit.setReadOnly(True)
-
-        project_path_layout.addWidget(
-            self.project_path_edit, 1
-        )
+        project_header.addStretch()
 
         browse_button = QPushButton("选择目录")
         browse_button.clicked.connect(
             self.select_project_directory
         )
-        project_path_layout.addWidget(browse_button)
+        project_header.addWidget(browse_button)
 
-        project_layout.addLayout(project_path_layout)
+        project_layout.addLayout(project_header)
+
+        # 项目路径：单独占据下一行
+        self.project_path_edit = QLineEdit()
+        self.project_path_edit.setReadOnly(True)
+        project_layout.addWidget(self.project_path_edit)
 
         left_layout.addWidget(project_card)
 
