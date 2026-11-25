@@ -1,5 +1,6 @@
 import os
 import shutil
+from html import escape
 
 from PySide6.QtCore import QProcess, Qt, QPointF, QTimer, QSettings
 from PySide6.QtGui import (
@@ -20,6 +21,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QPlainTextEdit,
     QSizePolicy,
+    QMessageBox,
 )
 
 
@@ -144,6 +146,7 @@ class ApkInstallPage(QWidget):
         self.log_output = None
         self.stop_button = None
         self.clear_button = None
+        self.reset_config_button = None
         self.match_status = None
         self.install_button = None
         self.browse_button = None
@@ -474,9 +477,7 @@ class ApkInstallPage(QWidget):
             self.match_status
         )
 
-        keyword_layout.addLayout(
-            keyword_header
-        )
+        keyword_layout.addLayout(keyword_header)
 
         keyword_row = QHBoxLayout()
 
@@ -555,6 +556,18 @@ class ApkInstallPage(QWidget):
             self.stop_install
         )
 
+        self.reset_config_button = QPushButton(
+            "重置配置"
+        )
+
+        self.reset_config_button.setObjectName(
+            "SecondaryButton"
+        )
+
+        self.reset_config_button.clicked.connect(
+            self.reset_config
+        )
+
         self.clear_button = QPushButton(
             "清空日志"
         )
@@ -576,6 +589,10 @@ class ApkInstallPage(QWidget):
         )
 
         operation_layout.addStretch()
+
+        operation_layout.addWidget(
+            self.reset_config_button
+        )
 
         operation_layout.addWidget(
             self.clear_button
@@ -899,17 +916,27 @@ class ApkInstallPage(QWidget):
 
     def update_mode_keyword_hint(self):
 
-        mode = self.current_mode()
         config = self.current_mode_config()
 
         keyword = self.saved_mode_keyword.strip()
 
         keyword_text = keyword if keyword else "未设置"
 
+        if keyword:
+            keyword_display = (
+                f'<span style="color: #16a34a;">'
+                f'{escape(keyword_text)}'
+                f'</span>'
+            )
+        else:
+            keyword_display = (
+                f'<span>{escape(keyword_text)}</span>'
+            )
+
         self.mode_description.setText(
-            f"当前模式：{mode}    "
-            f"匹配规则：{config['description']}    "
-            f"当前关键字：{keyword_text}"
+            f"匹配规则：{config['description']}"
+            f"&nbsp;&nbsp;&nbsp;&nbsp;"
+            f"当前关键字：{keyword_display}"
         )
 
         self.mode_description.setToolTip(
@@ -983,6 +1010,98 @@ class ApkInstallPage(QWidget):
             return False
 
         return True
+
+    def reset_config(self):
+
+        if self.is_busy():
+            return
+
+        # 使用自定义 QMessageBox，避免系统深色主题导致弹框变黑
+        msg_box = QMessageBox(self)
+
+        msg_box.setWindowTitle("重置配置")
+
+        msg_box.setText(
+            "确定要重置 APK 安装配置吗\n\n"
+            "将清除测试版和正式版的 APK 目录及场景匹配关键字"
+        )
+
+        msg_box.setIcon(
+            QMessageBox.Icon.Question
+        )
+
+        reset_button = msg_box.addButton(
+            "重置",
+            QMessageBox.ButtonRole.YesRole
+        )
+
+        cancel_button = msg_box.addButton(
+            "等下",
+            QMessageBox.ButtonRole.NoRole
+        )
+
+        msg_box.setDefaultButton(
+            cancel_button
+        )
+
+        msg_box.setStyleSheet("""
+            QMessageBox {
+                background-color: #ffffff;
+                color: #263445;
+            }
+
+            QMessageBox QLabel {
+                color: #263445;
+                background-color: transparent;
+                font-size: 13px;
+            }
+
+            QMessageBox QPushButton {
+                background-color: #edf2f8;
+                color: #46566b;
+                border: none;
+                border-radius: 6px;
+                padding: 7px 18px;
+                min-width: 55px;
+                text-align: center;
+            }
+
+            QMessageBox QPushButton:hover {
+                background-color: #e1e9f3;
+            }
+        """)
+
+        msg_box.exec()
+
+        if msg_box.clickedButton() != reset_button:
+            return
+
+        self.settings.remove("apk_install")
+        self.settings.sync()
+
+        if self.settings.status() != QSettings.Status.NoError:
+            QMessageBox.warning(
+                self,
+                "重置失败",
+                "配置清理失败，请检查系统注册表写入权限。"
+            )
+
+            return
+
+        self.saved_mode_keyword = ""
+
+        self.matched_apks.clear()
+
+        self.keyword_input.clear()
+
+        self.load_mode_config()
+
+        self.match_status.setText(
+            "请输入关键字并查找 APK"
+        )
+
+        self.append_log("")
+        self.append_log("APK 安装配置已重置")
 
     # =====================================================
     # 日志
@@ -1634,6 +1753,8 @@ class ApkInstallPage(QWidget):
         self.search_button.setEnabled(not busy)
 
         self.install_button.setEnabled(not busy)
+
+        self.reset_config_button.setEnabled(not busy)
 
         self.stop_button.setEnabled(busy)
 
