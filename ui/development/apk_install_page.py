@@ -357,14 +357,18 @@ class ApkInstallPage(QWidget):
         search_layout.setContentsMargins(12, 12, 12, 12)
         search_layout.setSpacing(11)
 
-        search_title = QLabel("APK 搜索")
+        search_title = QLabel("APK 目录")
         search_title.setObjectName("SectionTitle")
 
         search_layout.addWidget(search_title)
 
-        search_layout.addWidget(
-            QLabel("APK 搜索目录")
-        )
+        # 目录和关键字并排
+        search_row = QHBoxLayout()
+        search_row.setSpacing(12)
+
+        # APK 目录
+        path_layout = QVBoxLayout()
+        path_layout.setSpacing(6)
 
         path_row = QHBoxLayout()
 
@@ -395,10 +399,40 @@ class ApkInstallPage(QWidget):
             self.browse_button
         )
 
-        search_layout.addLayout(path_row)
+        path_layout.addLayout(path_row)
 
-        search_layout.addWidget(
-            QLabel("版本号或搜索关键字")
+        # 搜索关键字
+        keyword_layout = QVBoxLayout()
+        keyword_layout.setSpacing(6)
+
+        # 标题和匹配状态放在同一行
+        keyword_header = QHBoxLayout()
+
+        keyword_title = QLabel(
+            "版本号或搜索关键字"
+        )
+        keyword_title.setObjectName("SectionTitle")
+
+        self.match_status = QLabel(
+            "请输入关键字并查找 APK"
+        )
+
+        self.match_status.setObjectName(
+            "HintLabel"
+        )
+
+        keyword_header.addWidget(
+            keyword_title
+        )
+
+        keyword_header.addStretch()
+
+        keyword_header.addWidget(
+            self.match_status
+        )
+
+        keyword_layout.addLayout(
+            keyword_header
         )
 
         keyword_row = QHBoxLayout()
@@ -434,14 +468,12 @@ class ApkInstallPage(QWidget):
             self.search_button
         )
 
-        search_layout.addLayout(keyword_row)
+        keyword_layout.addLayout(keyword_row)
 
-        self.match_status = QLabel()
-        self.match_status.setObjectName("HintLabel")
+        search_row.addLayout(path_layout, 1)
+        search_row.addLayout(keyword_layout, 1)
 
-        search_layout.addWidget(
-            self.match_status
-        )
+        search_layout.addLayout(search_row)
 
         root.addWidget(search_card)
 
