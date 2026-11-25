@@ -23,6 +23,8 @@ from PySide6.QtWidgets import (
     QMessageBox,
 )
 
+from components.down_arrow_label import DownArrowLabel
+
 
 def create_card():
     card = QFrame()
@@ -46,40 +48,6 @@ def create_info_label(text):
         border: none;
     """)
     return label
-
-
-class DownArrowLabel(QLabel):
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setFixedSize(24, 28)
-        self.setAttribute(
-            Qt.WidgetAttribute.WA_TransparentForMouseEvents
-        )
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(
-            QPainter.RenderHint.Antialiasing
-        )
-
-        pen = QPen(QColor("#64748b"))
-        pen.setWidthF(1.6)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-
-        painter.setPen(pen)
-
-        center_x = self.width() / 2
-        center_y = self.height() / 2
-
-        painter.drawPolyline([
-            QPointF(center_x - 4, center_y - 1),
-            QPointF(center_x, center_y + 3),
-            QPointF(center_x + 4, center_y - 1)
-        ])
-
-        painter.end()
 
 
 class SpinBoxArrowLabel(QLabel):

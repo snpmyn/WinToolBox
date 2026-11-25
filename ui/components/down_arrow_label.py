@@ -21,27 +21,20 @@ class DownArrowLabel(QLabel):
             QPainter.RenderHint.Antialiasing
         )
 
-        pen = QPen(QColor("#64748b"))
-
-        pen.setWidthF(1.6)
-
-        pen.setCapStyle(
-            Qt.PenCapStyle.RoundCap
-        )
-
-        pen.setJoinStyle(
-            Qt.PenJoinStyle.RoundJoin
-        )
+        pen = QPen(QColor("#718096"))
+        pen.setWidthF(1.8)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
 
         painter.setPen(pen)
 
         center_x = self.width() / 2
-        center_y = self.height() / 2
+        center_y = self.height() / 2 + 1
 
         painter.drawPolyline([
-            QPointF(center_x - 4, center_y - 1),
-            QPointF(center_x, center_y + 3),
-            QPointF(center_x + 4, center_y - 1)
+            QPointF(center_x - 4.5, center_y - 1.5),
+            QPointF(center_x, center_y + 2.5),
+            QPointF(center_x + 4.5, center_y - 1.5)
         ])
 
         painter.end()

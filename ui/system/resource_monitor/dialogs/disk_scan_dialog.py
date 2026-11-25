@@ -4,7 +4,6 @@ import psutil
 from PySide6.QtCore import (
     Qt,
     QUrl,
-    QPointF,
     QRectF,
     QTimer,
     QEvent
@@ -13,7 +12,6 @@ from PySide6.QtGui import (
     QDesktopServices,
     QPainter,
     QColor,
-    QPen,
     QPainterPath
 )
 from PySide6.QtWidgets import (
@@ -34,6 +32,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
 )
 
+from components.down_arrow_label import DownArrowLabel
 from ..managers.disk_scan_manager import DiskScanManager
 from ..utils.disk_scan_store import (
     get_root_directory,
@@ -308,39 +307,6 @@ class RoundedProgressBar(QProgressBar):
 
         painter.setBrush(QColor("#3b82f6"))
         painter.drawRoundedRect(chunk_rect, radius, radius)
-        painter.end()
-
-
-# ============================================================
-# 自绘下拉箭头
-# ============================================================
-
-class DownArrowLabel(QLabel):
-    """自绘下拉箭头。"""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setFixedSize(24, 28)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        pen = QPen(QColor("#64748b"))
-        pen.setWidthF(1.6)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-
-        center_x = self.width() / 2
-        center_y = self.height() / 2
-
-        painter.drawPolyline([
-            QPointF(center_x - 4, center_y - 1),
-            QPointF(center_x, center_y + 3),
-            QPointF(center_x + 4, center_y - 1)
-        ])
         painter.end()
 
 
@@ -854,7 +820,7 @@ class DiskScanDialog(QDialog):
 
         self.manager.cancel_scan()
         self.cancel_button.setEnabled(False)
-        self.status_label.setText("正在停止扫描，请稍候...")
+        self.status_label.setText("正在停止扫描 🟠 请稍候...")
 
     def closeEvent(self, event):
         if self.manager.is_running():

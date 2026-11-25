@@ -3,13 +3,8 @@ import shutil
 from html import escape
 from typing import cast
 
-from PySide6.QtCore import QProcess, Qt, QPointF, QTimer, QSettings
-from PySide6.QtGui import (
-    QFont,
-    QColor,
-    QPainter,
-    QPen,
-)
+from PySide6.QtCore import QProcess, Qt, QTimer, QSettings
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
@@ -25,56 +20,14 @@ from PySide6.QtWidgets import (
     QMessageBox,
 )
 
+from components.down_arrow_label import DownArrowLabel
+
 
 def create_card():
     card = QFrame()
     card.setObjectName("ToolCard")
 
     return card
-
-
-class DownArrowLabel(QLabel):
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-
-        self.setFixedSize(24, 28)
-
-        self.setAttribute(
-            Qt.WidgetAttribute.WA_TransparentForMouseEvents
-        )
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-
-        painter.setRenderHint(
-            QPainter.RenderHint.Antialiasing
-        )
-
-        pen = QPen(QColor("#64748b"))
-
-        pen.setWidthF(1.6)
-
-        pen.setCapStyle(
-            Qt.PenCapStyle.RoundCap
-        )
-
-        pen.setJoinStyle(
-            Qt.PenJoinStyle.RoundJoin
-        )
-
-        painter.setPen(pen)
-
-        center_x = self.width() / 2
-        center_y = self.height() / 2
-
-        painter.drawPolyline([
-            QPointF(center_x - 4, center_y - 1),
-            QPointF(center_x, center_y + 3),
-            QPointF(center_x + 4, center_y - 1)
-        ])
-
-        painter.end()
 
 
 class ArrowComboBox(QComboBox):
@@ -209,6 +162,7 @@ class ApkInstallPage(QWidget):
         self.init_ui()
         self.setup_style()
 
+        self.update_device_combo_color()
         self.update_install_button_state()
 
         if self.adb_path:
@@ -353,10 +307,21 @@ class ApkInstallPage(QWidget):
 
         self.device_combo = ArrowComboBox()
 
+        self.device_combo.setObjectName("DeviceCombo")
+
         self.device_combo.setMinimumHeight(38)
 
         self.device_combo.setPlaceholderText(
             "请选择 Android 设备"
+        )
+
+        self.device_combo.setProperty(
+            "placeholder",
+            True
+        )
+
+        self.device_combo.currentIndexChanged.connect(
+            self.update_device_combo_color
         )
 
         self.device_combo.currentIndexChanged.connect(
@@ -746,6 +711,14 @@ class ApkInstallPage(QWidget):
                 border: 1px solid #e05252;
             }
 
+            QComboBox#DeviceCombo[placeholder="true"] {
+                color: #9ca3af;
+            }
+
+            QComboBox#DeviceCombo[placeholder="false"] {
+                color: #263445;
+            }
+
             QComboBox::drop-down {
                 subcontrol-origin: padding;
                 subcontrol-position: top right;
@@ -828,6 +801,25 @@ class ApkInstallPage(QWidget):
                 selection-background-color: #c9ddfb;
             }
         """)
+
+    def update_device_combo_color(self, *_):
+
+        has_selection = self.device_combo.currentIndex() >= 0
+
+        self.device_combo.setProperty(
+            "placeholder",
+            not has_selection
+        )
+
+        self.device_combo.style().unpolish(
+            self.device_combo
+        )
+
+        self.device_combo.style().polish(
+            self.device_combo
+        )
+
+        self.device_combo.update()
 
     # =====================================================
     # 模式配置
@@ -1548,6 +1540,8 @@ class ApkInstallPage(QWidget):
             self.device_combo.blockSignals(False)
 
             self.devices = new_devices
+
+        self.update_device_combo_color()
 
         if not self.devices:
             self.device_status.setStyleSheet(
