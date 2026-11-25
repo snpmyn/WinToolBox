@@ -83,6 +83,7 @@ class ApkInstallPage(QWidget):
         self.refresh_button = None
         self.mode_description = None
         self.mode_combo = None
+
         self.adb_path = (
                 shutil.which("adb")
                 or shutil.which("adb.exe")
@@ -154,8 +155,9 @@ class ApkInstallPage(QWidget):
 
         root = QVBoxLayout(self)
 
-        root.setContentsMargins(22, 18, 22, 18)
-        root.setSpacing(14)
+        # 页面根布局：与 AndroidBuildPage 保持一致
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(12)
 
         # 页面标题
         header = QHBoxLayout()
@@ -172,7 +174,7 @@ class ApkInstallPage(QWidget):
         mode_card = create_card()
 
         mode_layout = QVBoxLayout(mode_card)
-        mode_layout.setContentsMargins(18, 15, 18, 15)
+        mode_layout.setContentsMargins(12, 12, 12, 12)
         mode_layout.setSpacing(12)
 
         mode_title = QLabel("安装场景")
@@ -210,7 +212,7 @@ class ApkInstallPage(QWidget):
         device_card = create_card()
 
         device_layout = QVBoxLayout(device_card)
-        device_layout.setContentsMargins(18, 15, 18, 15)
+        device_layout.setContentsMargins(12, 12, 12, 12)
         device_layout.setSpacing(11)
 
         device_title = QLabel("设备选择")
@@ -264,7 +266,7 @@ class ApkInstallPage(QWidget):
         search_card = create_card()
 
         search_layout = QVBoxLayout(search_card)
-        search_layout.setContentsMargins(18, 15, 18, 15)
+        search_layout.setContentsMargins(12, 12, 12, 12)
         search_layout.setSpacing(11)
 
         search_title = QLabel("APK 搜索")
@@ -363,7 +365,7 @@ class ApkInstallPage(QWidget):
         )
 
         operation_layout.setContentsMargins(
-            18, 12, 18, 12
+            12, 12, 12, 12
         )
 
         self.install_button = QPushButton(
@@ -424,7 +426,7 @@ class ApkInstallPage(QWidget):
         log_layout = QVBoxLayout(log_card)
 
         log_layout.setContentsMargins(
-            18, 14, 18, 14
+            12, 12, 12, 12
         )
 
         log_layout.setSpacing(10)
@@ -836,7 +838,7 @@ class ApkInstallPage(QWidget):
             return
 
         self.matched_apks.sort(
-            key=lambda path: os.path.basename(path).lower()
+            key=lambda apk_path: os.path.basename(apk_path).lower()
         )
 
         count = len(self.matched_apks)
@@ -926,7 +928,7 @@ class ApkInstallPage(QWidget):
     def on_process_finished(
             self,
             exit_code,
-            exit_status
+            _exit_status
     ):
 
         self.read_process_output()

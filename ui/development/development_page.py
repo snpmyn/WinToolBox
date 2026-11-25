@@ -16,6 +16,7 @@ from ui.development.json_tool_page import JsonToolPage
 from ui.development.regex_tool_page import RegexToolPage
 from ui.development.url_tool_page import UrlToolPage
 from ui.development.xml_tool_page import XmlToolPage
+from .apk_install_page import ApkInstallPage
 
 
 class DevelopmentPage(QWidget):
@@ -97,6 +98,7 @@ class DevelopmentPage(QWidget):
             ("📝", "XML 工具", XmlToolPage()),
             ("🧩", "正则表达式", RegexToolPage()),
             ("🤖", "Android 编译", AndroidBuildPage()),
+            ("📦", "APK 安装管理", ApkInstallPage()),
         ]
 
         for index, (icon, name, page) in enumerate(self.tools):
