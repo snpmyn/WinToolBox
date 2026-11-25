@@ -9,7 +9,6 @@ from PySide6.QtCore import (
     QTimer,
     QEvent
 )
-
 from PySide6.QtGui import QPainter, QColor, QPainterPath
 from PySide6.QtWidgets import (
     QApplication,
@@ -36,7 +35,6 @@ from ui.daily.holiday.holiday_manager import HolidayManager
 class RoundedProgressBar(QWidget):
 
     def __init__(self, parent=None):
-
         super().__init__(parent)
 
         self.setFixedHeight(10)
@@ -52,7 +50,6 @@ class RoundedProgressBar(QWidget):
         )
 
     def update_progress(self):
-
         self._offset += 5
 
         if self._offset > self.width() + 80:
@@ -61,19 +58,16 @@ class RoundedProgressBar(QWidget):
         self.update()
 
     def showEvent(self, event):
-
         super().showEvent(event)
 
         self._timer.start()
 
     def hideEvent(self, event):
-
         self._timer.stop()
 
         super().hideEvent(event)
 
     def paintEvent(self, event):
-
         painter = QPainter(self)
 
         painter.setRenderHint(
@@ -203,7 +197,16 @@ class HolidayLoadingDialog(QDialog):
             "正在加载节假日数据，请稍候..."
         )
 
-        self.message_label.setWordWrap(True)
+        # 单行显示，不自动换行
+        self.message_label.setWordWrap(False)
+
+        # 根据内容自动计算宽高，类似 Android wrap_content
+        self.message_label.setSizePolicy(
+            QSizePolicy.Policy.Fixed,
+            QSizePolicy.Policy.Fixed
+        )
+
+        self.message_label.adjustSize()
 
         self.message_label.setAlignment(
             Qt.AlignmentFlag.AlignCenter
@@ -300,6 +303,9 @@ class HolidayLoadingDialog(QDialog):
             "正在加载节假日数据，请稍候..."
         )
 
+        # 文字内容变化后重新计算尺寸
+        self.message_label.adjustSize()
+
         self.progress_bar.show()
 
         self.error_label.clear()
@@ -330,6 +336,8 @@ class HolidayLoadingDialog(QDialog):
         self.message_label.setText(
             "节假日数据加载失败"
         )
+
+        self.message_label.adjustSize()
 
         self.progress_bar.hide()
 
@@ -484,7 +492,6 @@ class HolidayLoadingDialog(QDialog):
 # ============================================================
 
 class HolidayLoadWorker(QObject):
-
     finished = Signal(object)
 
     # ========================================================
@@ -557,7 +564,6 @@ def add_legend_item(
         color,
         text
 ):
-
     item_layout = QHBoxLayout()
 
     item_layout.setSpacing(5)
@@ -595,7 +601,6 @@ def add_legend_item(
 # ============================================================
 
 def get_weekday_text(target_date):
-
     weekdays = [
         "星期一",
         "星期二",
@@ -759,10 +764,10 @@ class HolidayPage(QWidget):
             )
 
             return (
-                now - cached_time
-                < timedelta(
-                    hours=self.manager.CACHE_EXPIRE_HOURS
-                )
+                    now - cached_time
+                    < timedelta(
+                hours=self.manager.CACHE_EXPIRE_HOURS
+            )
             )
 
         except (TypeError, ValueError):
@@ -807,7 +812,6 @@ class HolidayPage(QWidget):
     def ensure_loading_dialog(self):
 
         if self.loading_dialog is None:
-
             self.loading_dialog = HolidayLoadingDialog(
                 self
             )
@@ -906,7 +910,6 @@ class HolidayPage(QWidget):
         self.holiday_rows = []
 
         for index in range(4):
-
             row = QFrame()
 
             row.setStyleSheet("""
@@ -1192,7 +1195,6 @@ class HolidayPage(QWidget):
         ]
 
         for index, weekday in enumerate(weekdays):
-
             label = QLabel(
                 weekday
             )
@@ -1228,7 +1230,6 @@ class HolidayPage(QWidget):
         for row in range(1, 7):
 
             for column in range(7):
-
                 cell = QFrame()
 
                 # 取消日期格的最小高度约束
@@ -1403,16 +1404,19 @@ class HolidayPage(QWidget):
         QMessageBox.information(
             self,
             "节假日数据说明",
-            "节假日数据加载规则：\n\n"
-            "1. 有数据的年份：优先使用本地缓存，缓存有效期为 24 小时。"
-            "缓存过期后，再次加载时会尝试联网更新。\n\n"
-            "2. 没有数据的年份：首次请求如果返回 HTTP 404，"
-            "程序会记录该年份，本次运行期间不再重复请求。\n\n"
-            "3. 切换月份：同一年份的数据只需加载一次，"
-            "不会因为切换月份而重复请求接口。\n\n"
-            "4. 手动更新：点击“更新数据”会强制重新请求接口。\n\n"
-            "5. 重启程序：无数据年份的记录会重置，"
-            "后续再次访问该年份时会重新尝试获取数据。"
+            "关于节假日数据：\n\n"
+            "1. 数据缓存：已获取的节假日数据会保存在本地，"
+            "缓存有效期为 24 小时。有效期内优先使用本地数据，"
+            "无需重复联网获取。\n\n"
+            "2. 自动更新：进入节假日页面时，程序会自动检查数据状态。"
+            "如果本地没有数据或缓存已过期，会尝试联网获取最新数据。\n\n"
+            "3. 数据获取失败：如果暂时无法获取某一年的节假日数据，"
+            "程序会记录本次获取结果，避免短时间内重复请求。"
+            "重新启动程序后，会再次尝试获取。\n\n"
+            "4. 手动更新：点击“更新数据”，可以主动重新获取"
+            "当前年份及下一年的节假日数据。\n\n"
+            "5. 数据来源：节假日安排以官方发布信息为准，"
+            "网络数据仅供日常查询参考。"
         )
 
     # ========================================================
@@ -1529,7 +1533,6 @@ class HolidayPage(QWidget):
         self._active_show_dialog = show_dialog
 
         if show_dialog:
-
             self._load_dialog_requested = True
 
             dialog = self.ensure_loading_dialog()
@@ -1617,7 +1620,6 @@ class HolidayPage(QWidget):
         # ----------------------------------------------------
 
         if self.pending_years:
-
             years = sorted(
                 self.pending_years
             )
@@ -1646,7 +1648,6 @@ class HolidayPage(QWidget):
         if self._load_errors:
 
             if self._load_dialog_requested:
-
                 self.ensure_loading_dialog().show_failure(
                     self._load_errors
                 )
@@ -1655,10 +1656,16 @@ class HolidayPage(QWidget):
                 "部分节假日数据加载失败"
             )
 
+            # 加载失败：红色
+            self.footer_label.setStyleSheet("""
+                color: #dc2626;
+                font-size: 11px;
+                background: transparent;
+            """)
+
         else:
 
             if self._load_dialog_requested and self.loading_dialog:
-
                 self.loading_dialog.finish_success()
 
             self.refresh_data_status()
@@ -1676,6 +1683,12 @@ class HolidayPage(QWidget):
         self.footer_label.setText(
             "正在更新节假日数据..."
         )
+
+        self.footer_label.setStyleSheet("""
+            color: #94a3b8;
+            font-size: 11px;
+            background: transparent;
+        """)
 
         self.load_network_data(
             [
@@ -1713,7 +1726,6 @@ class HolidayPage(QWidget):
                 day_number = calendar_data[row][column]
 
                 if day_number:
-
                     cell_date = date(
                         self.current_year,
                         self.current_month,
@@ -1721,7 +1733,6 @@ class HolidayPage(QWidget):
                     )
 
             if cell_date is None:
-
                 widget["day"].setText("")
                 widget["name"].setText("")
 
@@ -1746,9 +1757,9 @@ class HolidayPage(QWidget):
                 not self._initializing
                 and not self._checking_cache
                 and self.current_year not in self.year_data
+                and self.current_year not in self.manager.unavailable_years
                 and self.isVisible()
         ):
-
             self.load_network_data(
                 [self.current_year],
                 show_dialog=True
@@ -1895,7 +1906,6 @@ class HolidayPage(QWidget):
         if year_data is None:
 
             if target_date.weekday() >= 5:
-
                 return {
                     "name": "周末",
                     "type": "weekend"
@@ -1909,7 +1919,6 @@ class HolidayPage(QWidget):
         if not year_data.get("published"):
 
             if target_date.weekday() >= 5:
-
                 return {
                     "name": "周末",
                     "type": "weekend"
@@ -1930,7 +1939,6 @@ class HolidayPage(QWidget):
                 continue
 
             if item["isOffDay"]:
-
                 return {
                     "name": item["name"],
                     "type": "holiday"
@@ -1942,7 +1950,6 @@ class HolidayPage(QWidget):
             }
 
         if target_date.weekday() >= 5:
-
             return {
                 "name": "周末",
                 "type": "weekend"
@@ -2033,7 +2040,6 @@ class HolidayPage(QWidget):
         for index, row in enumerate(self.holiday_rows):
 
             if index >= len(candidates):
-
                 row["row"].hide()
 
                 continue
@@ -2100,10 +2106,16 @@ class HolidayPage(QWidget):
         )
 
         if not year_data:
-
             self.footer_label.setText(
                 "节假日数据暂不可用"
             )
+
+            # 数据不可用：红色
+            self.footer_label.setStyleSheet("""
+                color: #dc2626;
+                font-size: 11px;
+                background: transparent;
+            """)
 
             return
 
@@ -2135,6 +2147,13 @@ class HolidayPage(QWidget):
             self.footer_label.setText(
                 "节假日数据已加载"
             )
+
+        # 数据加载成功：绿色
+        self.footer_label.setStyleSheet("""
+            color: #16a34a;
+            font-size: 11px;
+            background: transparent;
+        """)
 
     # ========================================================
     # 上一个月
