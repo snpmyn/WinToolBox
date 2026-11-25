@@ -7,8 +7,6 @@ from PySide6.QtWidgets import (
     QFrame
 )
 
-from ui.daily.holiday.holiday_page import HolidayPage
-
 
 class DailyPage(QWidget):
 
@@ -18,6 +16,9 @@ class DailyPage(QWidget):
         self.tools = None
         self.stack = None
         self.sidebar = None
+
+        self.holiday_page = None
+        self._initialized = False
 
         self.setStyleSheet("""
             QWidget {
@@ -99,14 +100,14 @@ class DailyPage(QWidget):
         self.stack = QStackedWidget()
 
         # --------------------------------------------------------
-        # 工具配置：图标、名称、页面
+        # 工具配置：图标、名称
         # --------------------------------------------------------
 
         self.tools = [
-            ("📅", "节假日", HolidayPage()),
+            ("📅", "节假日"),
         ]
 
-        for index, (icon, name, page) in enumerate(self.tools):
+        for index, (icon, name) in enumerate(self.tools):
             button = QPushButton(
                 f"{icon}   {name}"
             )
@@ -123,8 +124,6 @@ class DailyPage(QWidget):
 
             self.nav_buttons.append(button)
 
-            self.stack.addWidget(page)
-
         sidebar_layout.addStretch()
 
         main_layout.addWidget(
@@ -136,7 +135,18 @@ class DailyPage(QWidget):
             1
         )
 
-        self.switch_tool(0)
+    # ============================================================
+    # 页面显示时初始化
+    # ============================================================
+
+    def showEvent(self, event):
+
+        super().showEvent(event)
+
+        if not self._initialized:
+            self._initialized = True
+
+            self.switch_tool(0)
 
     # ============================================================
     # 切换工具
@@ -144,7 +154,18 @@ class DailyPage(QWidget):
 
     def switch_tool(self, index):
 
-        self.stack.setCurrentIndex(index)
+        if index == 0 and self.holiday_page is None:
+            from ui.daily.holiday.holiday_page import HolidayPage
+
+            self.holiday_page = HolidayPage()
+
+            self.stack.addWidget(
+                self.holiday_page
+            )
+
+        self.stack.setCurrentWidget(
+            self.holiday_page
+        )
 
         for i, button in enumerate(self.nav_buttons):
             button.setChecked(

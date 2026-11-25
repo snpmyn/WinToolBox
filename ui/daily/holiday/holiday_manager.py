@@ -19,7 +19,11 @@ class HolidayManager:
         if cache_dir is None:
 
             self.cache_dir = (
-                    Path(__file__).resolve().parent / "data"
+                    Path.home()
+                    / "AppData"
+                    / "Local"
+                    / "WinToolBox"
+                    / "data"
             )
 
         else:
