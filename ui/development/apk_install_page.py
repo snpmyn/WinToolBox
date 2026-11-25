@@ -162,7 +162,6 @@ class ApkInstallPage(QWidget):
         self.mode_description = None
         self.mode_combo = None
 
-        # 使用 QSettings 保存配置，Windows 下默认写入注册表
         self.settings = QSettings("QTone", "WinToolBox")
 
         self.adb_path = (
@@ -194,6 +193,9 @@ class ApkInstallPage(QWidget):
         self.devices = []
         self.matched_apks = []
 
+        # 记录搜索时使用的条件，防止输入内容变化后使用旧搜索结果。
+        self.matched_search_params = None
+
         self.install_queue = []
         self.current_apk = None
 
@@ -206,18 +208,16 @@ class ApkInstallPage(QWidget):
         self.init_ui()
         self.setup_style()
 
-        if self.adb_path:
+        self.update_install_button_state()
 
-            self.append_log(
-                f"ADB 路径：{self.adb_path}"
-            )
+        if self.adb_path:
 
             self.detect_devices()
 
         else:
 
             self.append_log(
-                "未找到 ADB，请检查 Android SDK Platform-Tools 环境变量"
+                "未找到 ADB 🔴 请检查 Android SDK Platform-Tools 环境变量"
             )
 
             self.device_status.setText(
@@ -293,6 +293,10 @@ class ApkInstallPage(QWidget):
             "设置 APK 匹配关键字"
         )
 
+        self.mode_keyword_input.textChanged.connect(
+            self.on_search_conditions_changed
+        )
+
         mode_row.addWidget(
             self.mode_keyword_input,
             1
@@ -354,6 +358,10 @@ class ApkInstallPage(QWidget):
             "请选择 Android 设备"
         )
 
+        self.device_combo.currentIndexChanged.connect(
+            self.update_install_button_state
+        )
+
         self.refresh_button = QPushButton("刷新设备")
 
         self.refresh_button.setObjectName(
@@ -392,7 +400,7 @@ class ApkInstallPage(QWidget):
         root.addLayout(top_row)
 
         # =================================================
-        # APK 搜索：目录 + 关键字，分别使用独立卡片
+        # APK 搜索：目录 + 关键字，分别使用独立卡片。
         # =================================================
 
         search_row = QHBoxLayout()
@@ -417,6 +425,10 @@ class ApkInstallPage(QWidget):
 
         self.path_input.setPlaceholderText(
             "请选择 APK 所在目录"
+        )
+
+        self.path_input.textChanged.connect(
+            self.on_search_conditions_changed
         )
 
         self.browse_button = QPushButton(
@@ -451,7 +463,6 @@ class ApkInstallPage(QWidget):
         keyword_layout.setContentsMargins(12, 12, 12, 12)
         keyword_layout.setSpacing(12)
 
-        # 标题和匹配状态放在同一行
         keyword_header = QHBoxLayout()
 
         keyword_title = QLabel(
@@ -485,6 +496,10 @@ class ApkInstallPage(QWidget):
 
         self.keyword_input.setPlaceholderText(
             "例如：2.2.20"
+        )
+
+        self.keyword_input.textChanged.connect(
+            self.on_search_conditions_changed
         )
 
         self.keyword_input.returnPressed.connect(
@@ -539,6 +554,8 @@ class ApkInstallPage(QWidget):
         self.install_button.setObjectName(
             "PrimaryButton"
         )
+
+        self.install_button.setEnabled(False)
 
         self.install_button.clicked.connect(
             self.install_apks
@@ -759,6 +776,11 @@ class ApkInstallPage(QWidget):
                 background-color: #2869d2;
             }
 
+            QPushButton#PrimaryButton:disabled {
+                background-color: #f3f5f8;
+                color: #c0c7d1;
+            }
+
             QPushButton#SecondaryButton {
                 background-color: #edf2f8;
                 color: #46566b;
@@ -826,6 +848,7 @@ class ApkInstallPage(QWidget):
             return
 
         self.matched_apks = []
+        self.matched_search_params = None
 
         self.match_status.setText(
             "请输入关键字并查找 APK"
@@ -833,10 +856,11 @@ class ApkInstallPage(QWidget):
 
         self.load_mode_config()
 
-        self.append_log("")
-        self.append_log(
+        self.begin_log_operation(
             f"切换安装场景：{mode}"
         )
+
+        self.update_install_button_state()
 
     def load_mode_config(self):
 
@@ -873,14 +897,6 @@ class ApkInstallPage(QWidget):
             self.path_input.clear()
 
             self.set_directory_invalid(True)
-
-            self.append_log(
-                f"已保存的 APK 目录不存在：{current_dir or '未设置'}"
-            )
-
-            self.append_log(
-                "请重新选择 APK 搜索目录"
-            )
 
         self.update_mode_keyword_hint()
         self.update_mode_keyword_save_state()
@@ -950,7 +966,8 @@ class ApkInstallPage(QWidget):
         saved_keyword = self.saved_mode_keyword.strip()
 
         self.mode_keyword_save_button.setEnabled(
-            current_keyword != saved_keyword
+            not self.is_busy()
+            and current_keyword != saved_keyword
         )
 
     def save_mode_keyword(self):
@@ -970,8 +987,8 @@ class ApkInstallPage(QWidget):
             self.update_mode_keyword_hint()
             self.update_mode_keyword_save_state()
 
-            self.append_log(
-                f"{self.current_mode()}匹配关键字已保存："
+            self.begin_log_operation(
+                f"{self.current_mode()} 🟢 匹配关键字已保存："
                 f"{current_keyword if current_keyword else '未设置'}"
             )
 
@@ -987,8 +1004,6 @@ class ApkInstallPage(QWidget):
 
         current_dir = self.path_input.text().strip()
 
-        # 只有目录有效时才更新保存的目录，
-        # 避免目录失效期间保存关键字时覆盖原目录配置。
         if current_dir and os.path.isdir(current_dir):
             self.settings.setValue(
                 f"{settings_group}/directory",
@@ -1004,7 +1019,7 @@ class ApkInstallPage(QWidget):
 
         if self.settings.status() != QSettings.Status.NoError:
             self.append_log(
-                "保存配置失败，请检查系统注册表写入权限"
+                "保存配置失败 🔴 请检查系统注册表写入权限"
             )
 
             return False
@@ -1016,7 +1031,6 @@ class ApkInstallPage(QWidget):
         if self.is_busy():
             return
 
-        # 使用自定义 QMessageBox，避免系统深色主题导致弹框变黑
         msg_box = QMessageBox(self)
 
         msg_box.setWindowTitle("重置配置")
@@ -1083,7 +1097,7 @@ class ApkInstallPage(QWidget):
             QMessageBox.warning(
                 self,
                 "重置失败",
-                "配置清理失败，请检查系统注册表写入权限。"
+                "配置清理失败 🔴 请检查系统注册表写入权限。"
             )
 
             return
@@ -1091,6 +1105,7 @@ class ApkInstallPage(QWidget):
         self.saved_mode_keyword = ""
 
         self.matched_apks.clear()
+        self.matched_search_params = None
 
         self.keyword_input.clear()
 
@@ -1100,12 +1115,22 @@ class ApkInstallPage(QWidget):
             "请输入关键字并查找 APK"
         )
 
-        self.append_log("")
-        self.append_log("APK 安装配置已重置")
+        self.begin_log_operation(
+            "APK 安装配置已重置"
+        )
+
+        self.update_install_button_state()
 
     # =====================================================
     # 日志
     # =====================================================
+
+    def begin_log_operation(self, message):
+
+        if self.log_output.toPlainText():
+            self.log_output.appendPlainText("")
+
+        self.append_log(message)
 
     def _scroll_log_to_bottom(self):
         scrollbar = self.log_output.verticalScrollBar()
@@ -1113,7 +1138,11 @@ class ApkInstallPage(QWidget):
 
     def append_log(self, message):
 
+        if not message:
+            return
+
         scrollbar = self.log_output.verticalScrollBar()
+
         was_at_bottom = (
                 scrollbar.value() >= scrollbar.maximum() - 4
         )
@@ -1139,23 +1168,20 @@ class ApkInstallPage(QWidget):
             return
 
         if not self.adb_path:
-
-            if self.device_status.text() != "ADB 不可用":
-                self.device_status.setText(
-                    "ADB 不可用"
-                )
-
-            self.append_log(
-                "未找到 ADB，请检查环境变量"
+            self.device_status.setText(
+                "ADB 不可用"
             )
+
+            self.begin_log_operation(
+                "ADB 不可用 🔴 请检查环境变量"
+            )
+
+            self.update_install_button_state()
 
             return
 
-        # 不在检测开始时清空设备列表，
-        # 也不切换状态文字，避免界面出现不必要的闪动。
-
-        self.append_log(
-            "正在检测已连接的 Android 设备"
+        self.begin_log_operation(
+            "开始检测 Android 设备"
         )
 
         started = self.start_process(
@@ -1167,6 +1193,8 @@ class ApkInstallPage(QWidget):
             self.append_log(
                 "ADB 设备检测未能启动"
             )
+
+        self.update_install_button_state()
 
     # =====================================================
     # APK 目录
@@ -1193,6 +1221,35 @@ class ApkInstallPage(QWidget):
     # APK 搜索
     # =====================================================
 
+    def current_search_params(self):
+
+        return (
+            os.path.normcase(
+                os.path.abspath(
+                    self.path_input.text().strip()
+                )
+            ),
+            self.keyword_input.text().strip().replace(" ", "").lower(),
+            self.mode_keyword_input.text().strip().replace(" ", "").lower(),
+            self.current_mode()
+        )
+
+    def on_search_conditions_changed(self):
+
+        if self.is_busy():
+            return
+
+        # 只要搜索条件发生变化，就立即清空之前的搜索结果。
+        if self.matched_apks or self.matched_search_params is not None:
+            self.matched_apks = []
+            self.matched_search_params = None
+
+            self.match_status.setText(
+                "搜索条件已变化 🟠 请重新查找 APK"
+            )
+
+        self.update_install_button_state()
+
     def search_apks(self):
 
         if self.is_busy():
@@ -1211,6 +1268,13 @@ class ApkInstallPage(QWidget):
         )
 
         self.matched_apks = []
+        self.matched_search_params = None
+
+        self.update_install_button_state()
+
+        self.begin_log_operation(
+            "开始搜索 APK"
+        )
 
         if not os.path.isdir(directory):
             self.path_input.clear()
@@ -1222,8 +1286,10 @@ class ApkInstallPage(QWidget):
             )
 
             self.append_log(
-                f"目录不存在：{directory}"
+                f"搜索目录不存在：{directory or '未设置 APK 搜索目录'}"
             )
+
+            self.update_install_button_state()
 
             return
 
@@ -1232,11 +1298,15 @@ class ApkInstallPage(QWidget):
                 "搜索关键字不能为空"
             )
 
+            self.append_log(
+                "搜索关键字不能为空"
+            )
+
+            self.update_install_button_state()
+
             return
 
         mode = self.current_mode()
-
-        config = self.current_mode_config()
 
         try:
 
@@ -1278,6 +1348,8 @@ class ApkInstallPage(QWidget):
                 f"搜索 APK 失败：{e}"
             )
 
+            self.update_install_button_state()
+
             return
 
         self.matched_apks.sort(
@@ -1286,34 +1358,20 @@ class ApkInstallPage(QWidget):
 
         count = len(self.matched_apks)
 
-        self.append_log("")
-        self.append_log(
-            f"搜索场景：{mode}"
-        )
-
-        self.append_log(
-            f"搜索规则：{config['description']}"
-        )
-
-        if mode_keyword:
-            self.append_log(
-                f"场景匹配关键字：{mode_keyword}"
-            )
-
-        self.append_log(
-            f"本次搜索关键字：{keyword}"
-        )
-
         if count == 0:
             self.match_status.setText(
                 f"没有找到包含「{keyword}」的 APK"
             )
 
             self.append_log(
-                f"没有找到匹配文件：{config['description']}"
+                f"没有找到匹配的 APK：{keyword}"
             )
 
+            self.update_install_button_state()
+
             return
+
+        self.matched_search_params = self.current_search_params()
 
         self.match_status.setText(
             f"找到 {count} 个匹配 APK"
@@ -1327,6 +1385,8 @@ class ApkInstallPage(QWidget):
             self.append_log(
                 f"  {os.path.basename(apk_path)}"
             )
+
+        self.update_install_button_state()
 
     # =====================================================
     # QProcess
@@ -1371,6 +1431,7 @@ class ApkInstallPage(QWidget):
         self.process_output += normalized
 
         text = normalized.rstrip("\n")
+
         if text:
             self.append_log(text)
 
@@ -1434,20 +1495,20 @@ class ApkInstallPage(QWidget):
 
             self.finish_install()
 
+        self.update_install_button_state()
+
     def handle_device_result(self, exit_code):
 
-        # ADB 执行失败时保留原有设备列表，
-        # 避免一次检测异常导致已有选择被清空。
         if exit_code != 0:
-
-            if self.device_status.text() != "ADB 设备检测失败":
-                self.device_status.setText(
-                    "ADB 设备检测失败"
-                )
+            self.device_status.setText(
+                "ADB 设备检测失败"
+            )
 
             self.append_log(
-                f"adb devices 执行失败，退出码：{exit_code}"
+                f"设备检测失败 🔴 ADB 退出码：{exit_code}"
             )
+
+            self.update_install_button_state()
 
             return
 
@@ -1455,7 +1516,6 @@ class ApkInstallPage(QWidget):
             self.process_output
         )
 
-        # 只有设备列表真正发生变化时，才更新下拉框。
         if new_devices != self.devices:
 
             old_selected_device = self.device_combo.currentData()
@@ -1470,7 +1530,6 @@ class ApkInstallPage(QWidget):
                     device
                 )
 
-            # 尽量保留之前选中的设备。
             if old_selected_device in new_devices:
 
                 index = self.device_combo.findData(
@@ -1485,43 +1544,49 @@ class ApkInstallPage(QWidget):
             self.devices = new_devices
 
         if not self.devices:
+            self.device_status.setStyleSheet(
+                "color: #dc514b;"
+            )
 
-            status_text = "未检测到可用设备"
-
-            if self.device_status.text() != status_text:
-                self.device_status.setText(status_text)
+            self.device_status.setText(
+                "未检测到可用设备"
+            )
 
             self.append_log(
                 "未检测到处于 device 状态的设备"
             )
+
+            self.update_install_button_state()
 
             return
 
         if len(self.devices) == 1:
 
             status_text = (
-                f"检测到 1 台设备，已自动选中：{self.devices[0]}"
+                f"检测到 1 台设备 🟢 已自动选中：{self.devices[0]}"
             )
 
         else:
 
             status_text = (
-                f"检测到 {len(self.devices)} 台设备，请选择目标设备"
+                f"检测到 {len(self.devices)} 台设备 🟢 请选择目标设备"
             )
 
-        if self.device_status.text() != status_text:
-            self.device_status.setText(status_text)
+        self.device_status.setStyleSheet("")
+        self.device_status.setText(status_text)
 
         self.append_log(
-            f"设备检测完成，共 {len(self.devices)} 台"
+            f"设备检测完成 🟢 共 {len(self.devices)} 台"
         )
+
+        self.update_install_button_state()
 
     def on_process_error(self, error):
 
         if error == QProcess.ProcessError.FailedToStart:
 
             self.append_log(
-                "ADB 启动失败，请检查 ADB 路径"
+                "ADB 启动失败 🔴 请检查 ADB 路径"
             )
 
             task = self.current_task
@@ -1544,10 +1609,11 @@ class ApkInstallPage(QWidget):
 
             elif task == "detect":
 
-                if self.device_status.text() != "设备检测失败":
-                    self.device_status.setText(
-                        "设备检测失败"
-                    )
+                self.device_status.setText(
+                    "设备检测失败"
+                )
+
+            self.update_install_button_state()
 
     # =====================================================
     # 安装
@@ -1565,18 +1631,27 @@ class ApkInstallPage(QWidget):
 
             return
 
-        if not self.matched_apks:
+        # 再次校验搜索条件，防止使用过期搜索结果。
+        if (
+                not self.matched_apks
+                or self.matched_search_params != self.current_search_params()
+        ):
             self.search_apks()
 
-        if not self.matched_apks:
+        if (
+                not self.matched_apks
+                or self.matched_search_params != self.current_search_params()
+        ):
             return
 
         device = self.device_combo.currentData()
 
-        if not device:
+        if not device or device not in self.devices:
             self.append_log(
-                "请先检测并选择 Android 设备"
+                "请先检测并选择有效的 Android 设备"
             )
+
+            self.update_install_button_state()
 
             return
 
@@ -1595,19 +1670,12 @@ class ApkInstallPage(QWidget):
 
         self.set_busy(True)
 
-        self.append_log("")
-        self.append_log("=" * 55)
+        self.begin_log_operation(
+            f"开始安装，共 {self.install_total} 个 APK，目标设备：{device}"
+        )
 
         self.append_log(
             f"安装模式：{self.current_mode()}"
-        )
-
-        self.append_log(
-            f"目标设备：{device}"
-        )
-
-        self.append_log(
-            f"待安装 APK：{self.install_total} 个"
         )
 
         self.install_next()
@@ -1632,15 +1700,8 @@ class ApkInstallPage(QWidget):
             self.current_apk
         )
 
-        self.append_log("")
-        self.append_log("-" * 55)
-
         self.append_log(
             f"正在安装：{filename}"
-        )
-
-        self.append_log(
-            f"目标设备：{device}"
         )
 
         self.log_status.setText(
@@ -1671,7 +1732,7 @@ class ApkInstallPage(QWidget):
         self.stop_button.setEnabled(False)
 
         self.append_log(
-            "已请求停止安装，正在结束当前 ADB 命令..."
+            "正在停止安装..."
         )
 
         if (
@@ -1695,9 +1756,6 @@ class ApkInstallPage(QWidget):
 
         self.set_busy(False)
 
-        self.append_log("")
-        self.append_log("=" * 55)
-
         if self.stop_requested:
 
             self.append_log(
@@ -1711,9 +1769,9 @@ class ApkInstallPage(QWidget):
             )
 
         self.append_log(
-            f"总数：{self.install_total}，"
-            f"成功：{self.install_success}，"
-            f"失败：{self.install_failed}"
+            f"安装统计：总数 {self.install_total}，"
+            f"成功 {self.install_success}，"
+            f"失败 {self.install_failed}"
         )
 
     # =====================================================
@@ -1726,6 +1784,34 @@ class ApkInstallPage(QWidget):
                 self.process.state()
                 != QProcess.ProcessState.NotRunning
                 or self.current_task == "install"
+        )
+
+    def update_install_button_state(self):
+
+        if not self.install_button:
+            return
+
+        selected_device = self.device_combo.currentData()
+
+        device_valid = (
+                bool(selected_device)
+                and selected_device in self.devices
+        )
+
+        search_valid = (
+                bool(self.matched_apks)
+                and self.matched_search_params is not None
+                and self.matched_search_params == self.current_search_params()
+        )
+
+        can_install = (
+                not self.is_busy()
+                and device_valid
+                and search_valid
+        )
+
+        self.install_button.setEnabled(
+            can_install
         )
 
     def set_busy(self, busy):
@@ -1752,8 +1838,6 @@ class ApkInstallPage(QWidget):
 
         self.search_button.setEnabled(not busy)
 
-        self.install_button.setEnabled(not busy)
-
         self.reset_config_button.setEnabled(not busy)
 
         self.stop_button.setEnabled(busy)
@@ -1761,3 +1845,5 @@ class ApkInstallPage(QWidget):
         self.log_status.setText(
             "正在执行" if busy else "就绪"
         )
+
+        self.update_install_button_state()
