@@ -1,13 +1,18 @@
 import calendar
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from PySide6.QtCore import (
     Qt,
     QObject,
     QThread,
-    Signal
+    Signal,
+    QTimer,
+    QEvent
 )
+
+from PySide6.QtGui import QPainter, QColor, QPainterPath
 from PySide6.QtWidgets import (
+    QApplication,
     QWidget,
     QVBoxLayout,
     QHBoxLayout,
@@ -16,19 +21,475 @@ from PySide6.QtWidgets import (
     QPushButton,
     QFrame,
     QSizePolicy,
-    QMessageBox
+    QMessageBox,
+    QDialog
 )
 
 from components.centered_arrow import CenteredArrow
 from ui.daily.holiday.holiday_manager import HolidayManager
 
 
+# ============================================================
+# 圆角不确定进度条
+# ============================================================
+
+class RoundedProgressBar(QWidget):
+
+    def __init__(self, parent=None):
+
+        super().__init__(parent)
+
+        self.setFixedHeight(10)
+
+        self._offset = 0
+
+        self._timer = QTimer(self)
+
+        self._timer.setInterval(16)
+
+        self._timer.timeout.connect(
+            self.update_progress
+        )
+
+    def update_progress(self):
+
+        self._offset += 5
+
+        if self._offset > self.width() + 80:
+            self._offset = -80
+
+        self.update()
+
+    def showEvent(self, event):
+
+        super().showEvent(event)
+
+        self._timer.start()
+
+    def hideEvent(self, event):
+
+        self._timer.stop()
+
+        super().hideEvent(event)
+
+    def paintEvent(self, event):
+
+        painter = QPainter(self)
+
+        painter.setRenderHint(
+            QPainter.RenderHint.Antialiasing
+        )
+
+        rect = self.rect()
+
+        radius = rect.height() / 2
+
+        # 背景槽
+        background_path = QPainterPath()
+
+        background_path.addRoundedRect(
+            rect,
+            radius,
+            radius
+        )
+
+        painter.fillPath(
+            background_path,
+            QColor("#e2e8f0")
+        )
+
+        # 蓝色移动块
+        chunk_width = max(
+            60,
+            int(rect.width() * 0.28)
+        )
+
+        chunk_rect = rect.adjusted(
+            self._offset,
+            0,
+            self._offset + chunk_width - rect.width(),
+            0
+        )
+
+        chunk_rect.setWidth(chunk_width)
+
+        # 使用圆角路径裁剪，确保移动块两端都是圆角
+        chunk_path = QPainterPath()
+
+        chunk_path.addRoundedRect(
+            chunk_rect,
+            radius,
+            radius
+        )
+
+        painter.save()
+
+        painter.setClipPath(
+            background_path
+        )
+
+        painter.fillPath(
+            chunk_path,
+            QColor("#3b82f6")
+        )
+
+        painter.restore()
+
+
+# ============================================================
+# 加载对话框
+# ============================================================
+
+class HolidayLoadingDialog(QDialog):
+
+    def __init__(self, parent=None):
+
+        super().__init__(parent)
+
+        self._loading = True
+        self._event_filter_installed = False
+
+        self.setWindowTitle("节假日数据")
+
+        # 隐藏右上角系统关闭按钮
+        self.setWindowFlags(
+            Qt.WindowType.Dialog
+            | Qt.WindowType.CustomizeWindowHint
+            | Qt.WindowType.WindowTitleHint
+        )
+
+        # 使用非模态窗口，避免 Qt 原生模态窗口导致点击外部抖动
+        self.setWindowModality(
+            Qt.WindowModality.NonModal
+        )
+
+        self.setFixedWidth(340)
+
+        self.setStyleSheet("""
+            QDialog {
+                background-color: #ffffff;
+                color: #1e293b;
+            }
+
+            QLabel {
+                background: transparent;
+                color: #334155;
+                font-family: "Microsoft YaHei";
+                font-size: 13px;
+            }
+
+            QPushButton {
+                border: none;
+                border-radius: 6px;
+                background-color: #f1f5f9;
+                color: #334155;
+                padding: 7px 18px;
+            }
+
+            QPushButton:hover {
+                background-color: #e2e8f0;
+            }
+        """)
+
+        layout = QVBoxLayout(self)
+
+        layout.setContentsMargins(
+            24, 22, 24, 20
+        )
+
+        layout.setSpacing(14)
+
+        self.message_label = QLabel(
+            "正在加载节假日数据，请稍候..."
+        )
+
+        self.message_label.setWordWrap(True)
+
+        self.message_label.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+
+        layout.addWidget(
+            self.message_label,
+            alignment=Qt.AlignmentFlag.AlignCenter
+        )
+
+        self.progress_bar = RoundedProgressBar()
+
+        self.progress_bar.setFixedWidth(280)
+
+        layout.addWidget(
+            self.progress_bar,
+            alignment=Qt.AlignmentFlag.AlignCenter
+        )
+
+        self.error_label = QLabel()
+
+        self.error_label.setWordWrap(True)
+
+        self.error_label.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+
+        self.error_label.setStyleSheet("""
+            color: #dc2626;
+            font-size: 12px;
+            background: transparent;
+        """)
+
+        self.error_label.hide()
+
+        layout.addWidget(
+            self.error_label,
+            alignment=Qt.AlignmentFlag.AlignCenter
+        )
+
+        self.close_button = QPushButton("关闭")
+
+        self.close_button.clicked.connect(
+            self.close
+        )
+
+        self.close_button.hide()
+
+        button_layout = QHBoxLayout()
+
+        button_layout.addStretch()
+
+        button_layout.addWidget(
+            self.close_button
+        )
+
+        layout.addLayout(
+            button_layout
+        )
+
+    # ========================================================
+    # 相对于父页面居中
+    # ========================================================
+
+    def center_on_parent(self):
+
+        parent = self.parentWidget()
+
+        if parent is None:
+            return
+
+        center = parent.mapToGlobal(
+            parent.rect().center()
+        )
+
+        self.move(
+            center.x() - self.width() // 2,
+            center.y() - self.height() // 2
+        )
+
+    # ========================================================
+    # 显示加载状态
+    # ========================================================
+
+    def show_loading(self):
+
+        self._loading = True
+
+        self.setWindowModality(
+            Qt.WindowModality.NonModal
+        )
+
+        self.message_label.setText(
+            "正在加载节假日数据，请稍候..."
+        )
+
+        self.progress_bar.show()
+
+        self.error_label.clear()
+        self.error_label.hide()
+
+        self.close_button.hide()
+
+        self.adjustSize()
+
+        self.install_outside_click_filter()
+
+        self.show()
+
+        self.center_on_parent()
+
+    # ========================================================
+    # 显示失败状态
+    # ========================================================
+
+    def show_failure(self, errors):
+
+        self._loading = False
+
+        self.setWindowModality(
+            Qt.WindowModality.NonModal
+        )
+
+        self.message_label.setText(
+            "节假日数据加载失败"
+        )
+
+        self.progress_bar.hide()
+
+        # 清理错误信息中的 ❌
+        clean_errors = []
+
+        for error in errors:
+
+            error_text = str(error)
+
+            error_text = error_text.replace(
+                "❌",
+                ""
+            ).strip()
+
+            error_text = error_text.lstrip(
+                "：: "
+            ).strip()
+
+            if error_text:
+                clean_errors.append(error_text)
+
+        error_text = "\n".join(
+            clean_errors
+        )
+
+        self.error_label.setText(
+            error_text or "暂时无法获取节假日数据，请稍后重试。"
+        )
+
+        self.error_label.show()
+
+        self.close_button.show()
+
+        self.adjustSize()
+
+        self.install_outside_click_filter()
+
+        if not self.isVisible():
+            self.show()
+
+        self.center_on_parent()
+
+    # ========================================================
+    # 加载成功，关闭弹框
+    # ========================================================
+
+    def finish_success(self):
+
+        self._loading = False
+
+        self.remove_outside_click_filter()
+
+        self.close()
+
+    # ========================================================
+    # 安装外部点击监听
+    # ========================================================
+
+    def install_outside_click_filter(self):
+
+        if self._event_filter_installed:
+            return
+
+        app = QApplication.instance()
+
+        if app is None:
+            return
+
+        app.installEventFilter(
+            self
+        )
+
+        self._event_filter_installed = True
+
+    # ========================================================
+    # 移除外部点击监听
+    # ========================================================
+
+    def remove_outside_click_filter(self):
+
+        if not self._event_filter_installed:
+            return
+
+        app = QApplication.instance()
+
+        if app:
+            app.removeEventFilter(self)
+
+        self._event_filter_installed = False
+
+    # ========================================================
+    # 事件过滤
+    # ========================================================
+
+    def eventFilter(self, watched, event):
+
+        if event.type() != QEvent.Type.MouseButtonPress:
+            return False
+
+        if not self.isVisible():
+            return False
+
+        widget = QApplication.widgetAt(
+            event.globalPosition().toPoint()
+        )
+
+        current = widget
+
+        inside_dialog = False
+
+        while current is not None:
+
+            if current is self:
+                inside_dialog = True
+                break
+
+            current = current.parentWidget()
+
+        # 点击弹框内部，不拦截
+        if inside_dialog:
+            return False
+
+        # 加载期间点击外部：
+        # 拦截事件，不让底层页面响应，也不触发弹框关闭
+        if self._loading:
+            return True
+
+        # 加载失败后点击外部，关闭弹框
+        self.close()
+
+        # 允许事件继续传递
+        return False
+
+    # ========================================================
+    # 关闭事件
+    # ========================================================
+
+    def closeEvent(self, event):
+
+        if self._loading:
+            event.ignore()
+            return
+
+        self.remove_outside_click_filter()
+
+        event.accept()
+
+
+# ============================================================
+# 后台加载线程
+# ============================================================
+
 class HolidayLoadWorker(QObject):
+
     finished = Signal(object)
 
-    # ============================================================
+    # ========================================================
     # 初始化
-    # ============================================================
+    # ========================================================
 
     def __init__(
             self,
@@ -43,9 +504,9 @@ class HolidayLoadWorker(QObject):
         self.years = years
         self.force_update = force_update
 
-    # ============================================================
+    # ========================================================
     # 加载数据
-    # ============================================================
+    # ========================================================
 
     def run(self):
 
@@ -63,9 +524,22 @@ class HolidayLoadWorker(QObject):
                 result[year] = data
 
             if self.manager.last_error:
-                errors.append(
+
+                error_text = str(
                     self.manager.last_error
                 )
+
+                error_text = error_text.replace(
+                    "❌",
+                    ""
+                ).strip()
+
+                error_text = error_text.lstrip(
+                    "：: "
+                ).strip()
+
+                if error_text:
+                    errors.append(error_text)
 
         self.finished.emit({
             "data": result,
@@ -73,12 +547,17 @@ class HolidayLoadWorker(QObject):
         })
 
 
+# ============================================================
+# 图例
+# ============================================================
+
 def add_legend_item(
         layout,
         background,
         color,
         text
 ):
+
     item_layout = QHBoxLayout()
 
     item_layout.setSpacing(5)
@@ -111,7 +590,12 @@ def add_legend_item(
     )
 
 
+# ============================================================
+# 星期文字
+# ============================================================
+
 def get_weekday_text(target_date):
+
     weekdays = [
         "星期一",
         "星期二",
@@ -127,11 +611,15 @@ def get_weekday_text(target_date):
     ]
 
 
+# ============================================================
+# 假日页面
+# ============================================================
+
 class HolidayPage(QWidget):
 
-    # ============================================================
+    # ========================================================
     # 初始化
-    # ============================================================
+    # ========================================================
 
     def __init__(self, parent=None):
 
@@ -157,6 +645,7 @@ class HolidayPage(QWidget):
         self.holiday_rows = None
         self.main_layout = None
         self.refresh_button = None
+
         self.manager = HolidayManager()
 
         self.current_date = date.today()
@@ -172,6 +661,27 @@ class HolidayPage(QWidget):
         self.pending_years = set()
         self.pending_force_update = False
 
+        # 排队请求是否需要显示加载框
+        self.pending_show_dialog = False
+
+        # 当前批次正在加载的年份
+        self._active_years = set()
+
+        # 当前批次是否需要显示加载框
+        self._active_show_dialog = False
+
+        # 当前加载流程是否曾经要求显示加载框
+        self._load_dialog_requested = False
+
+        # 当前批次累计的错误
+        self._load_errors = []
+
+        # 加载对话框
+        self.loading_dialog = None
+
+        # 正在重新检查磁盘缓存
+        self._checking_cache = False
+
         self._initializing = True
 
         self.setup_ui()
@@ -184,16 +694,129 @@ class HolidayPage(QWidget):
 
         self._initializing = False
 
-        self.load_network_data(
-            [
-                self.current_year,
-                self.current_year + 1
-            ]
+        # 不在构造函数中启动网络请求。
+        # 只有页面真正显示后才检查缓存。
+
+    # ========================================================
+    # 页面显示事件
+    # ========================================================
+
+    def showEvent(self, event):
+
+        super().showEvent(event)
+
+        # 每次进入页面都重新读取磁盘缓存
+        self._checking_cache = True
+
+        self.load_cache()
+
+        self.refresh_calendar()
+        self.refresh_next_holiday()
+        self.refresh_data_status()
+
+        self._checking_cache = False
+
+        # 缓存检查完成后，再决定是否需要联网
+        QTimer.singleShot(
+            0,
+            self.start_initial_load
         )
 
-    # ============================================================
+    # ========================================================
+    # 页面隐藏事件
+    # ========================================================
+
+    def hideEvent(self, event):
+
+        super().hideEvent(event)
+
+    # ========================================================
+    # 判断缓存是否有效（24小时）
+    # ========================================================
+
+    def is_cache_valid(self, year):
+
+        year_data = self.year_data.get(year)
+
+        if not year_data:
+            return False
+
+        cached_at = year_data.get("cached_at")
+
+        if not cached_at:
+            return False
+
+        try:
+
+            cached_time = datetime.fromisoformat(
+                cached_at
+            )
+
+            now = (
+                datetime.now(cached_time.tzinfo)
+                if cached_time.tzinfo
+                else datetime.now()
+            )
+
+            return (
+                now - cached_time
+                < timedelta(
+                    hours=self.manager.CACHE_EXPIRE_HOURS
+                )
+            )
+
+        except (TypeError, ValueError):
+
+            return False
+
+    # ========================================================
+    # 每次进入页面时检查缓存
+    # ========================================================
+
+    def start_initial_load(self):
+
+        if not self.isVisible():
+            return
+
+        years = [
+            self.current_year,
+            self.current_year + 1
+        ]
+
+        # 只加载缓存不存在或超过24小时的年份
+        years_to_load = [
+            year
+            for year in years
+            if not self.is_cache_valid(year)
+        ]
+
+        # 缓存都有效，不执行任何加载逻辑
+        if not years_to_load:
+            return
+
+        # 只要需要加载，就显示加载框
+        self.load_network_data(
+            years_to_load,
+            show_dialog=True
+        )
+
+    # ========================================================
+    # 创建加载框
+    # ========================================================
+
+    def ensure_loading_dialog(self):
+
+        if self.loading_dialog is None:
+
+            self.loading_dialog = HolidayLoadingDialog(
+                self
+            )
+
+        return self.loading_dialog
+
+    # ========================================================
     # 初始化界面
-    # ============================================================
+    # ========================================================
 
     def setup_ui(self):
 
@@ -233,9 +856,9 @@ class HolidayPage(QWidget):
         self.create_calendar_card()
         self.create_footer()
 
-    # ============================================================
+    # ========================================================
     # 下一个节假日卡片
-    # ============================================================
+    # ========================================================
 
     def create_next_holiday_card(self):
 
@@ -275,10 +898,6 @@ class HolidayPage(QWidget):
 
         card_layout.addWidget(title)
 
-        # --------------------------------------------------------
-        # 节假日网格
-        # --------------------------------------------------------
-
         self.holiday_grid = QGridLayout()
 
         self.holiday_grid.setHorizontalSpacing(10)
@@ -287,6 +906,7 @@ class HolidayPage(QWidget):
         self.holiday_rows = []
 
         for index in range(4):
+
             row = QFrame()
 
             row.setStyleSheet("""
@@ -335,13 +955,10 @@ class HolidayPage(QWidget):
             row_layout.addWidget(date_label)
             row_layout.addWidget(countdown_label)
 
-            grid_row = 0
-            grid_column = index
-
             self.holiday_grid.addWidget(
                 row,
-                grid_row,
-                grid_column
+                0,
+                index
             )
 
             self.holiday_rows.append({
@@ -389,9 +1006,9 @@ class HolidayPage(QWidget):
 
         card_layout.setSpacing(14)
 
-        # --------------------------------------------------------
+        # ----------------------------------------------------
         # 月份控制栏
-        # --------------------------------------------------------
+        # ----------------------------------------------------
 
         month_layout = QHBoxLayout()
 
@@ -410,9 +1027,9 @@ class HolidayPage(QWidget):
 
         month_layout.addStretch()
 
-        # --------------------------------------------------------
+        # ----------------------------------------------------
         # 上一个月按钮
-        # --------------------------------------------------------
+        # ----------------------------------------------------
 
         self.previous_button = QPushButton()
 
@@ -448,9 +1065,9 @@ class HolidayPage(QWidget):
             self.previous_month
         )
 
-        # --------------------------------------------------------
+        # ----------------------------------------------------
         # 今天按钮
-        # --------------------------------------------------------
+        # ----------------------------------------------------
 
         self.today_button = QPushButton()
 
@@ -502,9 +1119,9 @@ class HolidayPage(QWidget):
             self.go_today
         )
 
-        # --------------------------------------------------------
+        # ----------------------------------------------------
         # 下一个月按钮
-        # --------------------------------------------------------
+        # ----------------------------------------------------
 
         self.next_button = QPushButton()
 
@@ -556,9 +1173,9 @@ class HolidayPage(QWidget):
             month_layout
         )
 
-        # --------------------------------------------------------
+        # ----------------------------------------------------
         # 星期栏
-        # --------------------------------------------------------
+        # ----------------------------------------------------
 
         self.calendar_grid = QGridLayout()
 
@@ -575,6 +1192,7 @@ class HolidayPage(QWidget):
         ]
 
         for index, weekday in enumerate(weekdays):
+
             label = QLabel(
                 weekday
             )
@@ -601,18 +1219,19 @@ class HolidayPage(QWidget):
             self.calendar_grid
         )
 
-        # --------------------------------------------------------
+        # ----------------------------------------------------
         # 日期区域
-        # --------------------------------------------------------
+        # ----------------------------------------------------
 
         self.day_widgets = []
 
         for row in range(1, 7):
 
             for column in range(7):
+
                 cell = QFrame()
 
-                # 修改：取消日期格的最小高度约束
+                # 取消日期格的最小高度约束
                 cell.setMinimumHeight(0)
 
                 cell.setSizePolicy(
@@ -677,9 +1296,9 @@ class HolidayPage(QWidget):
                     "name": name_label
                 })
 
-        # --------------------------------------------------------
+        # ----------------------------------------------------
         # 图例
-        # --------------------------------------------------------
+        # ----------------------------------------------------
 
         legend_layout = QHBoxLayout()
 
@@ -719,9 +1338,9 @@ class HolidayPage(QWidget):
             1
         )
 
-    # ============================================================
+    # ========================================================
     # 底部状态栏
-    # ============================================================
+    # ========================================================
 
     def create_footer(self):
 
@@ -743,9 +1362,9 @@ class HolidayPage(QWidget):
 
         footer_layout.addStretch()
 
-        # --------------------------------------------------------
+        # ----------------------------------------------------
         # 数据说明按钮
-        # --------------------------------------------------------
+        # ----------------------------------------------------
 
         self.info_button = QPushButton(
             "数据说明"
@@ -775,9 +1394,9 @@ class HolidayPage(QWidget):
             footer_layout
         )
 
-    # ============================================================
+    # ========================================================
     # 显示数据说明
-    # ============================================================
+    # ========================================================
 
     def show_data_info(self):
 
@@ -796,9 +1415,9 @@ class HolidayPage(QWidget):
             "后续再次访问该年份时会重新尝试获取数据。"
         )
 
-    # ============================================================
+    # ========================================================
     # 读取本地缓存
-    # ============================================================
+    # ========================================================
 
     def load_cache(self):
 
@@ -816,28 +1435,106 @@ class HolidayPage(QWidget):
             )
 
             if data:
+
                 self.year_data[year] = data
 
-    # ============================================================
+            else:
+
+                # 磁盘缓存不存在或读取失败时，
+                # 同时清除内存中的旧数据，避免继续使用旧缓存
+                self.year_data.pop(
+                    year,
+                    None
+                )
+
+    # ========================================================
     # 后台加载网络数据
-    # ============================================================
+    # ========================================================
 
     def load_network_data(
             self,
             years,
-            force_update=False
+            force_update=False,
+            show_dialog=False
     ):
+
+        # 页面没有显示时，不执行网络请求
+        if not self.isVisible():
+            return
+
+        years = set(years)
+
+        if not years:
+            return
+
+        # ----------------------------------------------------
+        # 当前线程正在运行
+        # ----------------------------------------------------
 
         if self.thread and self.thread.isRunning():
 
-            self.pending_years.update(
-                years
-            )
-
+            # 已经在加载的普通请求不重复排队。
+            # 但强制更新必须排队，不能被当前普通请求吞掉。
             if force_update:
+
+                self.pending_years.update(years)
+
                 self.pending_force_update = True
 
+            else:
+
+                self.pending_years.update(
+                    years - self._active_years
+                )
+
+            # 排队请求中只要有一个要求显示加载框，
+            # 后续批次就保留这个要求。
+            if show_dialog:
+                self.pending_show_dialog = True
+
             return
+
+        # ----------------------------------------------------
+        # 开始一个新的加载流程
+        # ----------------------------------------------------
+
+        self._load_errors = []
+
+        self._load_dialog_requested = False
+
+        self.start_load_batch(
+            years,
+            force_update,
+            show_dialog
+        )
+
+    # ========================================================
+    # 启动一个加载批次
+    # ========================================================
+
+    def start_load_batch(
+            self,
+            years,
+            force_update=False,
+            show_dialog=False
+    ):
+
+        years = sorted(set(years))
+
+        if not years:
+            return
+
+        self._active_years = set(years)
+
+        self._active_show_dialog = show_dialog
+
+        if show_dialog:
+
+            self._load_dialog_requested = True
+
+            dialog = self.ensure_loading_dialog()
+
+            dialog.show_loading()
 
         self.refresh_button.setEnabled(False)
 
@@ -879,9 +1576,9 @@ class HolidayPage(QWidget):
 
         self.thread.start()
 
-    # ============================================================
+    # ========================================================
     # 数据加载完成
-    # ============================================================
+    # ========================================================
 
     def on_data_loaded(self, result):
 
@@ -898,44 +1595,79 @@ class HolidayPage(QWidget):
             []
         )
 
-        if errors:
-            QMessageBox.warning(
-                self,
-                "节假日数据提示",
-                "\n".join(errors)
-            )
+        self._load_errors.extend(
+            errors
+        )
 
-    # ============================================================
+    # ========================================================
     # 线程结束
-    # ============================================================
+    # ========================================================
 
     def on_thread_finished(self):
 
         self.thread = None
         self.worker = None
 
+        self._active_years.clear()
+
+        self._active_show_dialog = False
+
+        # ----------------------------------------------------
+        # 有排队请求，继续加载
+        # ----------------------------------------------------
+
         if self.pending_years:
+
             years = sorted(
                 self.pending_years
             )
 
             force_update = self.pending_force_update
+            show_dialog = self.pending_show_dialog
 
             self.pending_years.clear()
             self.pending_force_update = False
+            self.pending_show_dialog = False
 
-            self.load_network_data(
+            self.start_load_batch(
                 years,
-                force_update=force_update
+                force_update,
+                show_dialog
             )
 
             return
 
+        # ----------------------------------------------------
+        # 所有加载任务结束
+        # ----------------------------------------------------
+
         self.refresh_button.setEnabled(True)
 
-    # ============================================================
+        if self._load_errors:
+
+            if self._load_dialog_requested:
+
+                self.ensure_loading_dialog().show_failure(
+                    self._load_errors
+                )
+
+            self.footer_label.setText(
+                "部分节假日数据加载失败"
+            )
+
+        else:
+
+            if self._load_dialog_requested and self.loading_dialog:
+
+                self.loading_dialog.finish_success()
+
+            self.refresh_data_status()
+
+        self._load_dialog_requested = False
+
+    # ========================================================
     # 手动刷新数据
-    # ============================================================
+    # ========================================================
 
     def refresh_data(self):
 
@@ -950,12 +1682,13 @@ class HolidayPage(QWidget):
                 self.current_year,
                 self.current_year + 1
             ],
-            force_update=True
+            force_update=True,
+            show_dialog=True
         )
 
-    # ============================================================
+    # ========================================================
     # 更新日历
-    # ============================================================
+    # ========================================================
 
     def refresh_calendar(self):
 
@@ -980,6 +1713,7 @@ class HolidayPage(QWidget):
                 day_number = calendar_data[row][column]
 
                 if day_number:
+
                     cell_date = date(
                         self.current_year,
                         self.current_month,
@@ -987,6 +1721,7 @@ class HolidayPage(QWidget):
                     )
 
             if cell_date is None:
+
                 widget["day"].setText("")
                 widget["name"].setText("")
 
@@ -1004,17 +1739,24 @@ class HolidayPage(QWidget):
                 cell_date
             )
 
+        # 当前年份没有数据时，尝试加载。
+        # 只要需要联网，就显示加载框。
+        # 页面未显示或正在重新检查缓存时不发起网络请求。
         if (
                 not self._initializing
+                and not self._checking_cache
                 and self.current_year not in self.year_data
+                and self.isVisible()
         ):
+
             self.load_network_data(
-                [self.current_year]
+                [self.current_year],
+                show_dialog=True
             )
 
-    # ============================================================
+    # ========================================================
     # 更新单个日期格
-    # ============================================================
+    # ========================================================
 
     def update_day_cell(
             self,
@@ -1035,10 +1777,10 @@ class HolidayPage(QWidget):
 
         widget["name"].setText(name)
 
-        # --------------------------------------------------------
+        # ----------------------------------------------------
         # 只有数字时，日期垂直居中
         # 有节假日名称时，保持原来的上下排列
-        # --------------------------------------------------------
+        # ----------------------------------------------------
 
         if name:
 
@@ -1063,18 +1805,18 @@ class HolidayPage(QWidget):
         day_color = "#334155"
         name_color = "#64748b"
 
-        # --------------------------------------------------------
+        # ----------------------------------------------------
         # 周末
-        # --------------------------------------------------------
+        # ----------------------------------------------------
 
         if day_type == "weekend":
 
             background = "#f1f5f9"
             day_color = "#64748b"
 
-        # --------------------------------------------------------
+        # ----------------------------------------------------
         # 节假日
-        # --------------------------------------------------------
+        # ----------------------------------------------------
 
         elif day_type == "holiday":
 
@@ -1083,9 +1825,9 @@ class HolidayPage(QWidget):
             day_color = "#15803d"
             name_color = "#16a34a"
 
-        # --------------------------------------------------------
+        # ----------------------------------------------------
         # 调休工作日
-        # --------------------------------------------------------
+        # ----------------------------------------------------
 
         elif day_type == "makeup":
 
@@ -1094,9 +1836,9 @@ class HolidayPage(QWidget):
             day_color = "#92400e"
             name_color = "#d97706"
 
-        # --------------------------------------------------------
+        # ----------------------------------------------------
         # 今天
-        # --------------------------------------------------------
+        # ----------------------------------------------------
 
         if target_date == date.today():
 
@@ -1140,9 +1882,9 @@ class HolidayPage(QWidget):
             """
         )
 
-    # ============================================================
+    # ========================================================
     # 获取本地日期信息
-    # ============================================================
+    # ========================================================
 
     def get_local_day_info(self, target_date):
 
@@ -1153,6 +1895,7 @@ class HolidayPage(QWidget):
         if year_data is None:
 
             if target_date.weekday() >= 5:
+
                 return {
                     "name": "周末",
                     "type": "weekend"
@@ -1166,6 +1909,7 @@ class HolidayPage(QWidget):
         if not year_data.get("published"):
 
             if target_date.weekday() >= 5:
+
                 return {
                     "name": "周末",
                     "type": "weekend"
@@ -1186,6 +1930,7 @@ class HolidayPage(QWidget):
                 continue
 
             if item["isOffDay"]:
+
                 return {
                     "name": item["name"],
                     "type": "holiday"
@@ -1197,6 +1942,7 @@ class HolidayPage(QWidget):
             }
 
         if target_date.weekday() >= 5:
+
             return {
                 "name": "周末",
                 "type": "weekend"
@@ -1207,9 +1953,9 @@ class HolidayPage(QWidget):
             "type": "weekday"
         }
 
-    # ============================================================
+    # ========================================================
     # 更新近期节假日
-    # ============================================================
+    # ========================================================
 
     def refresh_next_holiday(self):
 
@@ -1287,6 +2033,7 @@ class HolidayPage(QWidget):
         for index, row in enumerate(self.holiday_rows):
 
             if index >= len(candidates):
+
                 row["row"].hide()
 
                 continue
@@ -1342,9 +2089,9 @@ class HolidayPage(QWidget):
             for row in self.holiday_rows[1:]:
                 row["row"].hide()
 
-    # ============================================================
+    # ========================================================
     # 更新数据状态
-    # ============================================================
+    # ========================================================
 
     def refresh_data_status(self):
 
@@ -1353,6 +2100,7 @@ class HolidayPage(QWidget):
         )
 
         if not year_data:
+
             self.footer_label.setText(
                 "节假日数据暂不可用"
             )
@@ -1388,9 +2136,9 @@ class HolidayPage(QWidget):
                 "节假日数据已加载"
             )
 
-    # ============================================================
+    # ========================================================
     # 上一个月
-    # ============================================================
+    # ========================================================
 
     def previous_month(self):
 
@@ -1421,9 +2169,9 @@ class HolidayPage(QWidget):
         self.refresh_next_holiday()
         self.refresh_data_status()
 
-    # ============================================================
+    # ========================================================
     # 下一个月
-    # ============================================================
+    # ========================================================
 
     def next_month(self):
 
@@ -1454,9 +2202,9 @@ class HolidayPage(QWidget):
         self.refresh_next_holiday()
         self.refresh_data_status()
 
-    # ============================================================
+    # ========================================================
     # 返回今天
-    # ============================================================
+    # ========================================================
 
     def go_today(self):
 

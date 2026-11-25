@@ -227,8 +227,8 @@ class HolidayManager:
                 self.unavailable_years.add(year)
 
                 self.last_error = (
-                    f"{year} 年暂无节假日数据，"
-                    f"可能是数据源尚未发布该年份的数据。"
+                    f"{year} 年暂无节假日数据\n"
+                    f"可能是数据源尚未发布该年份的数据"
                 )
 
             print(
