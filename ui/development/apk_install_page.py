@@ -826,9 +826,11 @@ class ApkInstallPage(QWidget):
             return
 
         if not self.adb_path:
-            self.device_status.setText(
-                "ADB 不可用"
-            )
+
+            if self.device_status.text() != "ADB 不可用":
+                self.device_status.setText(
+                    "ADB 不可用"
+                )
 
             self.append_log(
                 "未找到 ADB，请检查环境变量"
@@ -836,20 +838,22 @@ class ApkInstallPage(QWidget):
 
             return
 
-        self.device_combo.clear()
-
-        self.device_status.setText(
-            "正在检测设备……"
-        )
+        # 不在检测开始时清空设备列表，
+        # 也不切换状态文字，避免界面出现不必要的闪动。
 
         self.append_log(
             "正在检测已连接的 Android 设备"
         )
 
-        self.start_process(
+        started = self.start_process(
             "detect",
             ["devices"]
         )
+
+        if not started:
+            self.append_log(
+                "ADB 设备检测未能启动"
+            )
 
     # =====================================================
     # APK 目录
@@ -1092,16 +1096,14 @@ class ApkInstallPage(QWidget):
 
     def handle_device_result(self, exit_code):
 
-        self.devices = parse_devices(
-            self.process_output
-        )
-
-        self.device_combo.clear()
-
+        # ADB 执行失败时保留原有设备列表，
+        # 避免一次检测异常导致已有选择被清空。
         if exit_code != 0:
-            self.device_status.setText(
-                "ADB 设备检测失败"
-            )
+
+            if self.device_status.text() != "ADB 设备检测失败":
+                self.device_status.setText(
+                    "ADB 设备检测失败"
+                )
 
             self.append_log(
                 f"adb devices 执行失败，退出码：{exit_code}"
@@ -1109,10 +1111,45 @@ class ApkInstallPage(QWidget):
 
             return
 
+        new_devices = parse_devices(
+            self.process_output
+        )
+
+        # 只有设备列表真正发生变化时，才更新下拉框。
+        if new_devices != self.devices:
+
+            old_selected_device = self.device_combo.currentData()
+
+            self.device_combo.blockSignals(True)
+
+            self.device_combo.clear()
+
+            for device in new_devices:
+                self.device_combo.addItem(
+                    device,
+                    device
+                )
+
+            # 尽量保留之前选中的设备。
+            if old_selected_device in new_devices:
+
+                index = self.device_combo.findData(
+                    old_selected_device
+                )
+
+                if index >= 0:
+                    self.device_combo.setCurrentIndex(index)
+
+            self.device_combo.blockSignals(False)
+
+            self.devices = new_devices
+
         if not self.devices:
-            self.device_status.setText(
-                "未检测到可用设备"
-            )
+
+            status_text = "未检测到可用设备"
+
+            if self.device_status.text() != status_text:
+                self.device_status.setText(status_text)
 
             self.append_log(
                 "未检测到处于 device 状态的设备"
@@ -1120,23 +1157,20 @@ class ApkInstallPage(QWidget):
 
             return
 
-        for device in self.devices:
-            self.device_combo.addItem(
-                device,
-                device
-            )
-
         if len(self.devices) == 1:
 
-            self.device_status.setText(
+            status_text = (
                 f"检测到 1 台设备，已自动选中：{self.devices[0]}"
             )
 
         else:
 
-            self.device_status.setText(
+            status_text = (
                 f"检测到 {len(self.devices)} 台设备，请选择目标设备"
             )
+
+        if self.device_status.text() != status_text:
+            self.device_status.setText(status_text)
 
         self.append_log(
             f"设备检测完成，共 {len(self.devices)} 台"
@@ -1170,9 +1204,10 @@ class ApkInstallPage(QWidget):
 
             elif task == "detect":
 
-                self.device_status.setText(
-                    "设备检测失败"
-                )
+                if self.device_status.text() != "设备检测失败":
+                    self.device_status.setText(
+                        "设备检测失败"
+                    )
 
     # =====================================================
     # 安装
