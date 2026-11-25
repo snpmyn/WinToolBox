@@ -1,0 +1,1264 @@
+import os
+import shutil
+from pathlib import Path
+
+from PySide6.QtCore import QProcess
+from PySide6.QtGui import QFont, QTextCursor
+from PySide6.QtWidgets import (
+    QWidget,
+    QVBoxLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QLineEdit,
+    QComboBox,
+    QFileDialog,
+    QFrame,
+    QPlainTextEdit,
+)
+
+
+def create_card():
+    card = QFrame()
+    card.setObjectName("ToolCard")
+
+    return card
+
+
+def parse_devices(output):
+    devices = []
+
+    for line in output.splitlines():
+
+        line = line.strip()
+
+        if not line:
+            continue
+
+        if line.startswith("List of devices"):
+            continue
+
+        parts = line.split()
+
+        if (
+                len(parts) >= 2
+                and parts[1] == "device"
+        ):
+            devices.append(parts[0])
+
+    return devices
+
+
+class ApkInstallPage(QWidget):
+    DEFAULT_DIR = r"C:\Users\1\Desktop\scanqtone"
+
+    MODES = {
+        "测试版安装": {
+            "config": "config_install_path_test.txt",
+            "suffix": "_test.apk",
+            "description": "*关键字*_test.apk",
+        },
+        "正式版安装": {
+            "config": "config_install_path.txt",
+            "suffix": ".apk",
+            "description": "*关键字*.apk",
+        },
+    }
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.log_status = None
+        self.log_output = None
+        self.stop_button = None
+        self.clear_button = None
+        self.match_status = None
+        self.install_button = None
+        self.browse_button = None
+        self.search_button = None
+        self.device_combo = None
+        self.keyword_input = None
+        self.path_input = None
+        self.device_status = None
+        self.refresh_button = None
+        self.mode_description = None
+        self.mode_combo = None
+        self.adb_path = (
+                shutil.which("adb")
+                or shutil.which("adb.exe")
+        )
+
+        self.process = QProcess(self)
+
+        self.process.setProcessChannelMode(
+            QProcess.ProcessChannelMode.MergedChannels
+        )
+
+        self.process.readyReadStandardOutput.connect(
+            self.read_process_output
+        )
+
+        self.process.finished.connect(
+            self.on_process_finished
+        )
+
+        self.process.errorOccurred.connect(
+            self.on_process_error
+        )
+
+        self.current_task = None
+        self.process_output = ""
+
+        self.devices = []
+        self.matched_apks = []
+
+        self.install_queue = []
+        self.current_apk = None
+
+        self.install_total = 0
+        self.install_success = 0
+        self.install_failed = 0
+
+        self.stop_requested = False
+
+        self.init_ui()
+        self.setup_style()
+
+        self.load_mode_config()
+
+        if self.adb_path:
+
+            self.append_log(
+                f"ADB 路径：{self.adb_path}"
+            )
+
+            self.detect_devices()
+
+        else:
+
+            self.append_log(
+                "未找到 ADB，请检查 Android SDK Platform-Tools 环境变量"
+            )
+
+            self.device_status.setText(
+                "ADB 不可用"
+            )
+
+    # =====================================================
+    # UI
+    # =====================================================
+
+    def init_ui(self):
+
+        self.setObjectName("ApkInstallPage")
+
+        root = QVBoxLayout(self)
+
+        root.setContentsMargins(22, 18, 22, 18)
+        root.setSpacing(14)
+
+        # 页面标题
+        header = QHBoxLayout()
+
+        title_layout = QVBoxLayout()
+        title_layout.setSpacing(4)
+
+        header.addLayout(title_layout)
+        header.addStretch()
+
+        root.addLayout(header)
+
+        # 安装模式
+        mode_card = create_card()
+
+        mode_layout = QVBoxLayout(mode_card)
+        mode_layout.setContentsMargins(18, 15, 18, 15)
+        mode_layout.setSpacing(12)
+
+        mode_title = QLabel("安装场景")
+        mode_title.setObjectName("SectionTitle")
+
+        mode_layout.addWidget(mode_title)
+
+        mode_row = QHBoxLayout()
+
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItems(
+            list(self.MODES.keys())
+        )
+
+        self.mode_combo.setMinimumHeight(38)
+
+        self.mode_combo.currentTextChanged.connect(
+            self.on_mode_changed
+        )
+
+        mode_row.addWidget(self.mode_combo, 1)
+
+        mode_layout.addLayout(mode_row)
+
+        self.mode_description = QLabel()
+        self.mode_description.setObjectName("HintLabel")
+
+        mode_layout.addWidget(
+            self.mode_description
+        )
+
+        root.addWidget(mode_card)
+
+        # 设备选择
+        device_card = create_card()
+
+        device_layout = QVBoxLayout(device_card)
+        device_layout.setContentsMargins(18, 15, 18, 15)
+        device_layout.setSpacing(11)
+
+        device_title = QLabel("设备选择")
+        device_title.setObjectName("SectionTitle")
+
+        device_layout.addWidget(device_title)
+
+        device_row = QHBoxLayout()
+
+        self.device_combo = QComboBox()
+        self.device_combo.setMinimumHeight(38)
+        self.device_combo.setPlaceholderText(
+            "请选择 Android 设备"
+        )
+
+        self.refresh_button = QPushButton("刷新设备")
+        self.refresh_button.setObjectName(
+            "SecondaryButton"
+        )
+
+        self.refresh_button.clicked.connect(
+            self.detect_devices
+        )
+
+        device_row.addWidget(
+            self.device_combo,
+            1
+        )
+
+        device_row.addWidget(
+            self.refresh_button
+        )
+
+        device_layout.addLayout(device_row)
+
+        self.device_status = QLabel(
+            "等待检测设备"
+        )
+
+        self.device_status.setObjectName(
+            "HintLabel"
+        )
+
+        device_layout.addWidget(
+            self.device_status
+        )
+
+        root.addWidget(device_card)
+
+        # APK 搜索
+        search_card = create_card()
+
+        search_layout = QVBoxLayout(search_card)
+        search_layout.setContentsMargins(18, 15, 18, 15)
+        search_layout.setSpacing(11)
+
+        search_title = QLabel("APK 搜索")
+        search_title.setObjectName("SectionTitle")
+
+        search_layout.addWidget(search_title)
+
+        search_layout.addWidget(
+            QLabel("APK 搜索目录")
+        )
+
+        path_row = QHBoxLayout()
+
+        self.path_input = QLineEdit()
+
+        self.path_input.setPlaceholderText(
+            "请选择 APK 所在目录"
+        )
+
+        self.browse_button = QPushButton(
+            "选择目录"
+        )
+
+        self.browse_button.setObjectName(
+            "SecondaryButton"
+        )
+
+        self.browse_button.clicked.connect(
+            self.select_directory
+        )
+
+        path_row.addWidget(
+            self.path_input,
+            1
+        )
+
+        path_row.addWidget(
+            self.browse_button
+        )
+
+        search_layout.addLayout(path_row)
+
+        search_layout.addWidget(
+            QLabel("版本号或搜索关键字")
+        )
+
+        keyword_row = QHBoxLayout()
+
+        self.keyword_input = QLineEdit()
+
+        self.keyword_input.setPlaceholderText(
+            "例如：2.2.20"
+        )
+
+        self.keyword_input.returnPressed.connect(
+            self.search_apks
+        )
+
+        self.search_button = QPushButton(
+            "查找 APK"
+        )
+
+        self.search_button.setObjectName(
+            "PrimaryButton"
+        )
+
+        self.search_button.clicked.connect(
+            self.search_apks
+        )
+
+        keyword_row.addWidget(
+            self.keyword_input,
+            1
+        )
+
+        keyword_row.addWidget(
+            self.search_button
+        )
+
+        search_layout.addLayout(keyword_row)
+
+        self.match_status = QLabel()
+        self.match_status.setObjectName("HintLabel")
+
+        search_layout.addWidget(
+            self.match_status
+        )
+
+        root.addWidget(search_card)
+
+        # 操作区域
+        operation_card = create_card()
+
+        operation_layout = QHBoxLayout(
+            operation_card
+        )
+
+        operation_layout.setContentsMargins(
+            18, 12, 18, 12
+        )
+
+        self.install_button = QPushButton(
+            "安装匹配的 APK"
+        )
+
+        self.install_button.setObjectName(
+            "PrimaryButton"
+        )
+
+        self.install_button.clicked.connect(
+            self.install_apks
+        )
+
+        self.stop_button = QPushButton("停止")
+
+        self.stop_button.setObjectName(
+            "DangerButton"
+        )
+
+        self.stop_button.setEnabled(False)
+
+        self.stop_button.clicked.connect(
+            self.stop_install
+        )
+
+        self.clear_button = QPushButton(
+            "清空日志"
+        )
+
+        self.clear_button.setObjectName(
+            "SecondaryButton"
+        )
+
+        self.clear_button.clicked.connect(
+            self.clear_log
+        )
+
+        operation_layout.addWidget(
+            self.install_button
+        )
+
+        operation_layout.addWidget(
+            self.stop_button
+        )
+
+        operation_layout.addStretch()
+
+        operation_layout.addWidget(
+            self.clear_button
+        )
+
+        root.addWidget(operation_card)
+
+        # 日志区域
+        log_card = create_card()
+
+        log_layout = QVBoxLayout(log_card)
+
+        log_layout.setContentsMargins(
+            18, 14, 18, 14
+        )
+
+        log_layout.setSpacing(10)
+
+        log_header = QHBoxLayout()
+
+        log_title = QLabel("执行日志")
+        log_title.setObjectName("SectionTitle")
+
+        self.log_status = QLabel("就绪")
+        self.log_status.setObjectName("HintLabel")
+
+        log_header.addWidget(log_title)
+        log_header.addStretch()
+        log_header.addWidget(self.log_status)
+
+        log_layout.addLayout(log_header)
+
+        self.log_output = QPlainTextEdit()
+
+        self.log_output.setReadOnly(True)
+
+        self.log_output.setPlaceholderText(
+            "设备检测、APK 搜索和安装信息将在这里显示"
+        )
+
+        self.log_output.setFont(
+            QFont("Consolas", 10)
+        )
+
+        log_layout.addWidget(
+            self.log_output
+        )
+
+        root.addWidget(
+            log_card,
+            1
+        )
+
+        self.on_mode_changed(
+            self.mode_combo.currentText()
+        )
+
+    # =====================================================
+    # 样式
+    # =====================================================
+
+    def setup_style(self):
+
+        self.setStyleSheet("""
+            QWidget#ApkInstallPage {
+                background-color: #f5f7fb;
+                color: #263445;
+                font-family: "Microsoft YaHei";
+                font-size: 13px;
+            }
+
+            QLabel#PageTitle {
+                font-size: 21px;
+                font-weight: bold;
+                color: #202d3d;
+            }
+
+            QLabel#PageSubtitle {
+                color: #8995a5;
+                font-size: 12px;
+            }
+
+            QLabel#SectionTitle {
+                font-size: 15px;
+                font-weight: bold;
+                color: #29384a;
+            }
+
+            QLabel#HintLabel {
+                color: #8995a5;
+                font-size: 12px;
+            }
+
+            QFrame#ToolCard {
+                background-color: white;
+                border: 1px solid #e8edf4;
+                border-radius: 10px;
+            }
+
+            QLineEdit, QComboBox {
+                background-color: white;
+                border: 1px solid #dce3ed;
+                border-radius: 6px;
+                padding: 7px 10px;
+                color: #263445;
+                min-height: 22px;
+            }
+
+            QLineEdit:focus, QComboBox:focus {
+                border: 1px solid #4388e8;
+            }
+
+            QPushButton {
+                border: none;
+                border-radius: 6px;
+                padding: 8px 17px;
+                min-height: 22px;
+                font-weight: bold;
+            }
+
+            QPushButton#PrimaryButton {
+                background-color: #3478e5;
+                color: white;
+            }
+
+            QPushButton#PrimaryButton:hover {
+                background-color: #2869d2;
+            }
+
+            QPushButton#SecondaryButton {
+                background-color: #edf2f8;
+                color: #46566b;
+            }
+
+            QPushButton#SecondaryButton:hover {
+                background-color: #e1e9f3;
+            }
+
+            QPushButton#DangerButton {
+                background-color: #fff0ef;
+                color: #dc514b;
+            }
+
+            QPushButton#DangerButton:hover {
+                background-color: #ffe2df;
+            }
+
+            QPushButton:disabled {
+                background-color: #e7ebf1;
+                color: #a3adba;
+            }
+
+            QPlainTextEdit {
+                background-color: #fafbfd;
+                border: 1px solid #e8edf4;
+                border-radius: 6px;
+                padding: 9px;
+                color: #344256;
+                selection-background-color: #c9ddfb;
+            }
+        """)
+
+    # =====================================================
+    # 模式配置
+    # =====================================================
+
+    def current_mode(self):
+
+        return self.mode_combo.currentText()
+
+    def current_mode_config(self):
+
+        return self.MODES[
+            self.current_mode()
+        ]
+
+    def config_path(self):
+
+        return (
+                Path(__file__).resolve().parents[2]
+                / self.current_mode_config()["config"]
+        )
+
+    def on_mode_changed(self, mode):
+
+        if self.is_busy():
+            return
+
+        config = self.MODES[mode]
+
+        self.mode_description.setText(
+            f"当前模式：{mode}    "
+            f"匹配规则：{config['description']}"
+        )
+
+        self.matched_apks = []
+
+        self.match_status.setText(
+            "请输入关键字并查找 APK"
+        )
+
+        self.load_mode_config()
+
+        self.append_log("")
+        self.append_log(
+            f"切换安装场景：{mode}"
+        )
+
+    def load_mode_config(self):
+
+        current_dir = self.DEFAULT_DIR
+
+        try:
+
+            config_file = self.config_path()
+
+            if config_file.exists():
+
+                with open(
+                        config_file,
+                        "r",
+                        encoding="utf-8"
+                ) as file:
+
+                    for line in file:
+
+                        line = line.strip()
+
+                        if line.startswith("DIR="):
+                            current_dir = line[4:]
+
+                            break
+
+        except OSError as e:
+
+            self.append_log(
+                f"读取目录配置失败：{e}"
+            )
+
+        self.path_input.setText(
+            current_dir
+        )
+
+    def save_mode_config(self):
+
+        current_dir = self.path_input.text().strip()
+
+        try:
+
+            config_file = self.config_path()
+
+            config_file.parent.mkdir(
+                parents=True,
+                exist_ok=True
+            )
+
+            with open(
+                    config_file,
+                    "w",
+                    encoding="utf-8"
+            ) as file:
+
+                file.write(
+                    f"DIR={current_dir}"
+                )
+
+        except OSError as e:
+
+            self.append_log(
+                f"保存目录配置失败：{e}"
+            )
+
+    # =====================================================
+    # 日志
+    # =====================================================
+
+    def append_log(self, message):
+
+        self.log_output.appendPlainText(
+            str(message)
+        )
+
+        cursor = self.log_output.textCursor()
+
+        cursor.movePosition(
+            QTextCursor.MoveOperation.End
+        )
+
+        self.log_output.setTextCursor(cursor)
+
+    def clear_log(self):
+
+        self.log_output.clear()
+
+    # =====================================================
+    # ADB 设备检测
+    # =====================================================
+
+    def detect_devices(self):
+
+        if self.is_busy():
+            return
+
+        if not self.adb_path:
+            self.device_status.setText(
+                "ADB 不可用"
+            )
+
+            self.append_log(
+                "未找到 ADB，请检查环境变量"
+            )
+
+            return
+
+        self.device_combo.clear()
+
+        self.device_status.setText(
+            "正在检测设备……"
+        )
+
+        self.append_log(
+            "正在检测已连接的 Android 设备"
+        )
+
+        self.start_process(
+            "detect",
+            ["devices"]
+        )
+
+    # =====================================================
+    # APK 目录
+    # =====================================================
+
+    def select_directory(self):
+
+        directory = QFileDialog.getExistingDirectory(
+            self,
+            "选择 APK 搜索目录",
+            self.path_input.text()
+        )
+
+        if directory:
+            self.path_input.setText(directory)
+
+            self.save_mode_config()
+
+    # =====================================================
+    # APK 搜索
+    # =====================================================
+
+    def search_apks(self):
+
+        if self.is_busy():
+            return
+
+        directory = self.path_input.text().strip()
+
+        keyword = (
+            self.keyword_input.text().strip()
+            .replace(" ", "")
+        )
+
+        self.matched_apks = []
+
+        if not os.path.isdir(directory):
+            self.match_status.setText(
+                "APK 搜索目录不存在"
+            )
+
+            self.append_log(
+                f"目录不存在：{directory}"
+            )
+
+            return
+
+        if not keyword:
+            self.match_status.setText(
+                "搜索关键字不能为空"
+            )
+
+            return
+
+        self.save_mode_config()
+
+        mode = self.current_mode()
+
+        config = self.current_mode_config()
+
+        try:
+
+            for filename in os.listdir(directory):
+
+                lower_name = filename.lower()
+
+                if not lower_name.endswith(".apk"):
+                    continue
+
+                if keyword.lower() not in lower_name:
+                    continue
+
+                if (
+                        mode == "测试版安装"
+                        and not lower_name.endswith("_test.apk")
+                ):
+                    continue
+
+                full_path = os.path.join(
+                    directory,
+                    filename
+                )
+
+                if os.path.isfile(full_path):
+                    self.matched_apks.append(
+                        full_path
+                    )
+
+        except OSError as e:
+
+            self.append_log(
+                f"搜索 APK 失败：{e}"
+            )
+
+            return
+
+        self.matched_apks.sort(
+            key=lambda path: os.path.basename(path).lower()
+        )
+
+        count = len(self.matched_apks)
+
+        self.append_log("")
+        self.append_log(
+            f"搜索场景：{mode}"
+        )
+
+        self.append_log(
+            f"搜索规则：{config['description']}"
+        )
+
+        if count == 0:
+            self.match_status.setText(
+                f"没有找到包含「{keyword}」的 APK"
+            )
+
+            self.append_log(
+                f"没有找到匹配文件：{config['description']}"
+            )
+
+            return
+
+        self.match_status.setText(
+            f"找到 {count} 个匹配 APK"
+        )
+
+        self.append_log(
+            f"找到 {count} 个匹配 APK："
+        )
+
+        for path in self.matched_apks:
+            self.append_log(
+                f"  {os.path.basename(path)}"
+            )
+
+    # =====================================================
+    # QProcess
+    # =====================================================
+
+    def start_process(self, task, arguments):
+
+        if not self.adb_path:
+            return False
+
+        if (
+                self.process.state()
+                != QProcess.ProcessState.NotRunning
+        ):
+            return False
+
+        self.current_task = task
+        self.process_output = ""
+
+        self.process.start(
+            self.adb_path,
+            arguments
+        )
+
+        return True
+
+    def read_process_output(self):
+
+        data = self.process.readAllStandardOutput()
+
+        output = bytes(
+            data.data()
+        ).decode(
+            "utf-8",
+            errors="replace"
+        )
+
+        if not output:
+            return
+
+        self.process_output += output
+
+        self.append_log(
+            output.rstrip()
+        )
+
+    # =====================================================
+    # 进程完成
+    # =====================================================
+
+    def on_process_finished(
+            self,
+            exit_code,
+            exit_status
+    ):
+
+        self.read_process_output()
+
+        task = self.current_task
+
+        self.current_task = None
+
+        if task == "detect":
+
+            self.handle_device_result(
+                exit_code
+            )
+
+        elif task == "install":
+
+            if exit_code == 0:
+
+                self.install_success += 1
+
+                self.append_log(
+                    f"安装成功：{os.path.basename(self.current_apk)}"
+                )
+
+            else:
+
+                self.install_failed += 1
+
+                self.append_log(
+                    f"安装失败：{os.path.basename(self.current_apk)}"
+                )
+
+                self.append_log(
+                    f"ADB 退出码：{exit_code}"
+                )
+
+            self.current_apk = None
+
+            if self.stop_requested:
+
+                self.finish_install()
+
+            else:
+
+                self.install_next()
+
+        elif task == "stopping":
+
+            self.current_apk = None
+
+            self.finish_install()
+
+    def handle_device_result(self, exit_code):
+
+        self.devices = parse_devices(
+            self.process_output
+        )
+
+        self.device_combo.clear()
+
+        if exit_code != 0:
+            self.device_status.setText(
+                "ADB 设备检测失败"
+            )
+
+            self.append_log(
+                f"adb devices 执行失败，退出码：{exit_code}"
+            )
+
+            return
+
+        if not self.devices:
+            self.device_status.setText(
+                "未检测到可用设备"
+            )
+
+            self.append_log(
+                "未检测到处于 device 状态的设备"
+            )
+
+            return
+
+        for device in self.devices:
+            self.device_combo.addItem(
+                device,
+                device
+            )
+
+        if len(self.devices) == 1:
+
+            self.device_status.setText(
+                f"检测到 1 台设备，已自动选中：{self.devices[0]}"
+            )
+
+        else:
+
+            self.device_status.setText(
+                f"检测到 {len(self.devices)} 台设备，请选择目标设备"
+            )
+
+        self.append_log(
+            f"设备检测完成，共 {len(self.devices)} 台"
+        )
+
+    def on_process_error(self, error):
+
+        if error == QProcess.ProcessError.FailedToStart:
+
+            self.append_log(
+                "ADB 启动失败，请检查 ADB 路径"
+            )
+
+            task = self.current_task
+
+            self.current_task = None
+
+            if task == "install":
+
+                self.install_failed += 1
+
+                self.current_apk = None
+
+                if self.stop_requested:
+                    self.finish_install()
+                else:
+                    self.install_next()
+
+            elif task == "detect":
+
+                self.device_status.setText(
+                    "设备检测失败"
+                )
+
+    # =====================================================
+    # 安装
+    # =====================================================
+
+    def install_apks(self):
+
+        if self.is_busy():
+            return
+
+        if not self.adb_path:
+            self.append_log(
+                "ADB 不可用"
+            )
+
+            return
+
+        if not self.matched_apks:
+            self.search_apks()
+
+        if not self.matched_apks:
+            return
+
+        device = self.device_combo.currentData()
+
+        if not device:
+            self.append_log(
+                "请先检测并选择 Android 设备"
+            )
+
+            return
+
+        self.install_queue = list(
+            self.matched_apks
+        )
+
+        self.install_total = len(
+            self.install_queue
+        )
+
+        self.install_success = 0
+        self.install_failed = 0
+
+        self.stop_requested = False
+
+        self.set_busy(True)
+
+        self.append_log("")
+        self.append_log("=" * 55)
+
+        self.append_log(
+            f"安装模式：{self.current_mode()}"
+        )
+
+        self.append_log(
+            f"目标设备：{device}"
+        )
+
+        self.append_log(
+            f"待安装 APK：{self.install_total} 个"
+        )
+
+        self.install_next()
+
+    def install_next(self):
+
+        if self.stop_requested:
+            self.finish_install()
+
+            return
+
+        if not self.install_queue:
+            self.finish_install()
+
+            return
+
+        device = self.device_combo.currentData()
+
+        self.current_apk = self.install_queue.pop(0)
+
+        filename = os.path.basename(
+            self.current_apk
+        )
+
+        self.append_log("")
+        self.append_log("-" * 55)
+
+        self.append_log(
+            f"正在安装：{filename}"
+        )
+
+        self.append_log(
+            f"目标设备：{device}"
+        )
+
+        self.log_status.setText(
+            f"正在安装，剩余 {len(self.install_queue)} 个"
+        )
+
+        self.start_process(
+            "install",
+            [
+                "-s",
+                device,
+                "install",
+                "-r",
+                self.current_apk
+            ]
+        )
+
+    # =====================================================
+    # 停止安装
+    # =====================================================
+
+    def stop_install(self):
+
+        self.stop_requested = True
+
+        self.install_queue.clear()
+
+        self.stop_button.setEnabled(False)
+
+        self.append_log(
+            "已请求停止安装，正在结束当前 ADB 命令……"
+        )
+
+        if (
+                self.process.state()
+                != QProcess.ProcessState.NotRunning
+        ):
+
+            self.current_task = "stopping"
+
+            self.process.kill()
+
+        else:
+
+            self.finish_install()
+
+    def finish_install(self):
+
+        self.install_queue.clear()
+
+        self.current_apk = None
+
+        self.set_busy(False)
+
+        self.append_log("")
+        self.append_log("=" * 55)
+
+        if self.stop_requested:
+
+            self.append_log(
+                "安装任务已停止"
+            )
+
+        else:
+
+            self.append_log(
+                "安装任务执行完毕"
+            )
+
+        self.append_log(
+            f"总数：{self.install_total}，"
+            f"成功：{self.install_success}，"
+            f"失败：{self.install_failed}"
+        )
+
+    # =====================================================
+    # 状态管理
+    # =====================================================
+
+    def is_busy(self):
+
+        return (
+                self.process.state()
+                != QProcess.ProcessState.NotRunning
+                or self.current_task == "install"
+        )
+
+    def set_busy(self, busy):
+
+        self.mode_combo.setEnabled(not busy)
+
+        self.device_combo.setEnabled(not busy)
+
+        self.refresh_button.setEnabled(not busy)
+
+        self.path_input.setEnabled(not busy)
+
+        self.browse_button.setEnabled(not busy)
+
+        self.keyword_input.setEnabled(not busy)
+
+        self.search_button.setEnabled(not busy)
+
+        self.install_button.setEnabled(not busy)
+
+        self.stop_button.setEnabled(busy)
+
+        self.log_status.setText(
+            "正在执行" if busy else "就绪"
+        )
