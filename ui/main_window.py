@@ -1,5 +1,6 @@
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
+    QApplication,
     QMainWindow,
     QWidget,
     QHBoxLayout,
@@ -10,13 +11,13 @@ from PySide6.QtWidgets import (
     QButtonGroup
 )
 
+from ui.daily.daily_page import DailyPage
 # 开发工具页面
 from ui.development.development_page import DevelopmentPage
 # 文件工具页面
 from ui.file.file_page import FilePage
 from ui.home_page import HomePage
 from ui.network.network_page import NetworkPage
-from ui.placeholder_page import PlaceholderPage
 from ui.system.resource_monitor.resource_monitor_page import ResourceMonitorPage
 
 
@@ -36,7 +37,9 @@ class MainWindow(QMainWindow):
         self.sidebar = None
 
         self.setWindowTitle("WinToolBox")
-        self.resize(1100, 720)
+
+        # 是否已经完成首次居中
+        self._window_centered = False
 
         # 导航栏是否收起
         self.sidebar_collapsed = False
@@ -58,6 +61,57 @@ class MainWindow(QMainWindow):
         ]
 
         self.setup_ui()
+
+        # 根据屏幕尺寸调整窗口大小
+        self.resize_window()
+
+    # 根据屏幕尺寸调整窗口大小
+    def resize_window(self):
+
+        screen = QApplication.primaryScreen()
+
+        # 获取整个屏幕尺寸，包含任务栏区域
+        screen_geometry = screen.geometry()
+
+        # 窗口宽度占屏幕宽度的 2/3
+        window_width = int(screen_geometry.width() * 2 / 3)
+
+        # 按照 16:9 比例计算窗口高度
+        window_height = int(window_width * 9 / 16)
+
+        self.resize(window_width, window_height)
+
+    # 窗口居中
+    def center_window(self):
+
+        screen = self.screen()
+
+        # 获取整个屏幕区域
+        screen_geometry = screen.geometry()
+
+        # 获取窗口实际边框区域
+        window_geometry = self.frameGeometry()
+
+        # 计算屏幕中心位置
+        x = screen_geometry.x() + (
+                screen_geometry.width() - window_geometry.width()
+        ) // 2
+
+        y = screen_geometry.y() + (
+                screen_geometry.height() - window_geometry.height()
+        ) // 2
+
+        self.move(x, y)
+
+    # 窗口显示事件
+    def showEvent(self, event):
+
+        super().showEvent(event)
+
+        # 等窗口真正显示后再居中，避免边框尺寸计算不准确
+        if not self._window_centered:
+            self._window_centered = True
+            QTimer.singleShot(0, self.center_window)
 
     # 初始化界面
     def setup_ui(self):
@@ -250,12 +304,7 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(FilePage())
 
         # 日常工具
-        self.stack.addWidget(
-            PlaceholderPage(
-                "日常工具",
-                "二维码、时间戳、单位转换等日常工具"
-            )
-        )
+        self.stack.addWidget(DailyPage())
 
         main_layout.addWidget(self.stack)
 
