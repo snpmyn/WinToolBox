@@ -137,6 +137,12 @@ class HolidayPage(QWidget):
 
         super().__init__(parent)
 
+        # 限制页面垂直尺寸提示，避免撑大外层窗口
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Ignored
+        )
+
         self.today_button = None
         self.next_holiday_card = None
         self.footer_label = None
@@ -606,7 +612,8 @@ class HolidayPage(QWidget):
             for column in range(7):
                 cell = QFrame()
 
-                cell.setMinimumHeight(66)
+                # 修改：取消日期格的最小高度约束
+                cell.setMinimumHeight(0)
 
                 cell.setSizePolicy(
                     QSizePolicy.Policy.Expanding,
