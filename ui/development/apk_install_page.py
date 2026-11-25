@@ -170,6 +170,13 @@ class ApkInstallPage(QWidget):
 
         root.addLayout(header)
 
+        # =================================================
+        # 顶部区域：安装模式 + 设备选择
+        # =================================================
+
+        top_row = QHBoxLayout()
+        top_row.setSpacing(12)
+
         # 安装模式
         mode_card = create_card()
 
@@ -206,7 +213,7 @@ class ApkInstallPage(QWidget):
             self.mode_description
         )
 
-        root.addWidget(mode_card)
+        top_row.addWidget(mode_card, 1)
 
         # 设备选择
         device_card = create_card()
@@ -260,9 +267,14 @@ class ApkInstallPage(QWidget):
             self.device_status
         )
 
-        root.addWidget(device_card)
+        top_row.addWidget(device_card, 1)
 
+        root.addLayout(top_row)
+
+        # =================================================
         # APK 搜索
+        # =================================================
+
         search_card = create_card()
 
         search_layout = QVBoxLayout(search_card)
@@ -357,7 +369,10 @@ class ApkInstallPage(QWidget):
 
         root.addWidget(search_card)
 
+        # =================================================
         # 操作区域
+        # =================================================
+
         operation_card = create_card()
 
         operation_layout = QHBoxLayout(
@@ -420,7 +435,10 @@ class ApkInstallPage(QWidget):
 
         root.addWidget(operation_card)
 
+        # =================================================
         # 日志区域
+        # =================================================
+
         log_card = create_card()
 
         log_layout = QVBoxLayout(log_card)
