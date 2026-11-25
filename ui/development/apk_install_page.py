@@ -348,27 +348,23 @@ class ApkInstallPage(QWidget):
         root.addLayout(top_row)
 
         # =================================================
-        # APK 搜索
+        # APK 搜索：目录 + 关键字，分别使用独立卡片
         # =================================================
 
-        search_card = create_card()
-
-        search_layout = QVBoxLayout(search_card)
-        search_layout.setContentsMargins(12, 12, 12, 12)
-        search_layout.setSpacing(11)
-
-        search_title = QLabel("APK 目录")
-        search_title.setObjectName("SectionTitle")
-
-        search_layout.addWidget(search_title)
-
-        # 目录和关键字并排
         search_row = QHBoxLayout()
         search_row.setSpacing(12)
 
-        # APK 目录
-        path_layout = QVBoxLayout()
-        path_layout.setSpacing(6)
+        # APK 目录卡片
+        path_card = create_card()
+
+        path_layout = QVBoxLayout(path_card)
+        path_layout.setContentsMargins(12, 12, 12, 12)
+        path_layout.setSpacing(12)
+
+        path_title = QLabel("APK 目录")
+        path_title.setObjectName("SectionTitle")
+
+        path_layout.addWidget(path_title)
 
         path_row = QHBoxLayout()
 
@@ -401,9 +397,14 @@ class ApkInstallPage(QWidget):
 
         path_layout.addLayout(path_row)
 
-        # 搜索关键字
-        keyword_layout = QVBoxLayout()
-        keyword_layout.setSpacing(6)
+        search_row.addWidget(path_card, 1)
+
+        # 搜索关键字卡片
+        keyword_card = create_card()
+
+        keyword_layout = QVBoxLayout(keyword_card)
+        keyword_layout.setContentsMargins(12, 12, 12, 12)
+        keyword_layout.setSpacing(12)
 
         # 标题和匹配状态放在同一行
         keyword_header = QHBoxLayout()
@@ -470,12 +471,9 @@ class ApkInstallPage(QWidget):
 
         keyword_layout.addLayout(keyword_row)
 
-        search_row.addLayout(path_layout, 1)
-        search_row.addLayout(keyword_layout, 1)
+        search_row.addWidget(keyword_card, 1)
 
-        search_layout.addLayout(search_row)
-
-        root.addWidget(search_card)
+        root.addLayout(search_row)
 
         # =================================================
         # 操作区域
@@ -1377,7 +1375,7 @@ class ApkInstallPage(QWidget):
         self.stop_button.setEnabled(False)
 
         self.append_log(
-            "已请求停止安装，正在结束当前 ADB 命令……"
+            "已请求停止安装，正在结束当前 ADB 命令..."
         )
 
         if (
