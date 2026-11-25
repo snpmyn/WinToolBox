@@ -2,10 +2,9 @@ import os
 import shutil
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, Qt, QPointF
+from PySide6.QtCore import QProcess, Qt, QPointF, QTimer
 from PySide6.QtGui import (
     QFont,
-    QTextCursor,
     QColor,
     QPainter,
     QPen,
@@ -21,6 +20,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QPlainTextEdit,
+    QSizePolicy,
 )
 
 
@@ -542,6 +542,14 @@ class ApkInstallPage(QWidget):
         self.log_output = QPlainTextEdit()
 
         self.log_output.setReadOnly(True)
+        self.log_output.setMinimumHeight(120)
+        self.log_output.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Ignored
+        )
+        self.log_output.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOn
+        )
 
         self.log_output.setPlaceholderText(
             "设备检测、APK 搜索和安装信息将在这里显示"
@@ -552,7 +560,8 @@ class ApkInstallPage(QWidget):
         )
 
         log_layout.addWidget(
-            self.log_output
+            self.log_output,
+            1
         )
 
         root.addWidget(
@@ -798,19 +807,23 @@ class ApkInstallPage(QWidget):
     # 日志
     # =====================================================
 
+    def _scroll_log_to_bottom(self):
+        scrollbar = self.log_output.verticalScrollBar()
+        scrollbar.setValue(scrollbar.maximum())
+
     def append_log(self, message):
+
+        scrollbar = self.log_output.verticalScrollBar()
+        was_at_bottom = (
+                scrollbar.value() >= scrollbar.maximum() - 4
+        )
 
         self.log_output.appendPlainText(
             str(message)
         )
 
-        cursor = self.log_output.textCursor()
-
-        cursor.movePosition(
-            QTextCursor.MoveOperation.End
-        )
-
-        self.log_output.setTextCursor(cursor)
+        if was_at_bottom:
+            QTimer.singleShot(0, self._scroll_log_to_bottom)
 
     def clear_log(self):
 
@@ -1028,11 +1041,12 @@ class ApkInstallPage(QWidget):
         if not output:
             return
 
-        self.process_output += output
+        normalized = output.replace("\r\n", "\n").replace("\r", "\n")
+        self.process_output += normalized
 
-        self.append_log(
-            output.rstrip()
-        )
+        text = normalized.rstrip("\n")
+        if text:
+            self.append_log(text)
 
     # =====================================================
     # 进程完成
