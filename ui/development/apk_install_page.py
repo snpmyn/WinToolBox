@@ -2,8 +2,14 @@ import os
 import shutil
 from pathlib import Path
 
-from PySide6.QtCore import QProcess
-from PySide6.QtGui import QFont, QTextCursor
+from PySide6.QtCore import QProcess, Qt, QPointF
+from PySide6.QtGui import (
+    QFont,
+    QTextCursor,
+    QColor,
+    QPainter,
+    QPen,
+)
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
@@ -23,6 +29,73 @@ def create_card():
     card.setObjectName("ToolCard")
 
     return card
+
+
+class DownArrowLabel(QLabel):
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.setFixedSize(24, 28)
+
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents
+        )
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+
+        painter.setRenderHint(
+            QPainter.RenderHint.Antialiasing
+        )
+
+        pen = QPen(QColor("#64748b"))
+
+        pen.setWidthF(1.6)
+
+        pen.setCapStyle(
+            Qt.PenCapStyle.RoundCap
+        )
+
+        pen.setJoinStyle(
+            Qt.PenJoinStyle.RoundJoin
+        )
+
+        painter.setPen(pen)
+
+        center_x = self.width() / 2
+        center_y = self.height() / 2
+
+        painter.drawPolyline([
+            QPointF(center_x - 4, center_y - 1),
+            QPointF(center_x, center_y + 3),
+            QPointF(center_x + 4, center_y - 1)
+        ])
+
+        painter.end()
+
+
+class ArrowComboBox(QComboBox):
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.arrow = DownArrowLabel(self)
+
+        self.update_arrow_position()
+
+    def update_arrow_position(self):
+        self.arrow.move(
+            self.width() - self.arrow.width(),
+            (self.height() - self.arrow.height()) // 2
+        )
+
+        self.arrow.raise_()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+
+        self.update_arrow_position()
 
 
 def parse_devices(output):
@@ -155,7 +228,6 @@ class ApkInstallPage(QWidget):
 
         root = QVBoxLayout(self)
 
-        # 页面根布局：与 AndroidBuildPage 保持一致
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(12)
 
@@ -191,7 +263,8 @@ class ApkInstallPage(QWidget):
 
         mode_row = QHBoxLayout()
 
-        self.mode_combo = QComboBox()
+        self.mode_combo = ArrowComboBox()
+
         self.mode_combo.addItems(
             list(self.MODES.keys())
         )
@@ -229,13 +302,16 @@ class ApkInstallPage(QWidget):
 
         device_row = QHBoxLayout()
 
-        self.device_combo = QComboBox()
+        self.device_combo = ArrowComboBox()
+
         self.device_combo.setMinimumHeight(38)
+
         self.device_combo.setPlaceholderText(
             "请选择 Android 设备"
         )
 
         self.refresh_button = QPushButton("刷新设备")
+
         self.refresh_button.setObjectName(
             "SecondaryButton"
         )
@@ -535,12 +611,27 @@ class ApkInstallPage(QWidget):
                 border: 1px solid #dce3ed;
                 border-radius: 6px;
                 padding: 7px 10px;
+                padding-right: 24px;
                 color: #263445;
                 min-height: 22px;
             }
 
             QLineEdit:focus, QComboBox:focus {
                 border: 1px solid #4388e8;
+            }
+
+            QComboBox::drop-down {
+                subcontrol-origin: padding;
+                subcontrol-position: top right;
+                width: 24px;
+                border: none;
+                background: transparent;
+            }
+
+            QComboBox::down-arrow {
+                image: none;
+                width: 0px;
+                height: 0px;
             }
 
             QPushButton {
@@ -856,7 +947,7 @@ class ApkInstallPage(QWidget):
             return
 
         self.matched_apks.sort(
-            key=lambda apk_path: os.path.basename(apk_path).lower()
+            key=lambda path: os.path.basename(path).lower()
         )
 
         count = len(self.matched_apks)
@@ -889,9 +980,9 @@ class ApkInstallPage(QWidget):
             f"找到 {count} 个匹配 APK："
         )
 
-        for path in self.matched_apks:
+        for apk_path in self.matched_apks:
             self.append_log(
-                f"  {os.path.basename(path)}"
+                f"  {os.path.basename(apk_path)}"
             )
 
     # =====================================================
@@ -1070,8 +1161,11 @@ class ApkInstallPage(QWidget):
                 self.current_apk = None
 
                 if self.stop_requested:
+
                     self.finish_install()
+
                 else:
+
                     self.install_next()
 
             elif task == "detect":
