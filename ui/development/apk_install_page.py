@@ -1,6 +1,7 @@
 import os
 import shutil
 from html import escape
+from typing import cast
 
 from PySide6.QtCore import QProcess, Qt, QPointF, QTimer, QSettings
 from PySide6.QtGui import (
@@ -867,18 +868,23 @@ class ApkInstallPage(QWidget):
         config = self.current_mode_config()
         settings_group = config["settings_group"]
 
-        current_dir = self.settings.value(
-            f"{settings_group}/directory",
-            self.DEFAULT_DIR
+        current_dir = cast(
+            str,
+            self.settings.value(
+                f"{settings_group}/directory",
+                self.DEFAULT_DIR,
+                type=str
+            ) or ""
         )
 
-        current_keyword = self.settings.value(
-            f"{settings_group}/keyword",
-            ""
+        current_keyword = cast(
+            str,
+            self.settings.value(
+                f"{settings_group}/keyword",
+                "",
+                type=str
+            ) or ""
         )
-
-        current_dir = str(current_dir or "")
-        current_keyword = str(current_keyword or "")
 
         self.saved_mode_keyword = current_keyword
 
