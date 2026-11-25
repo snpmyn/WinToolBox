@@ -151,6 +151,9 @@ class ApkInstallPage(QWidget):
         self.search_button = None
         self.device_combo = None
         self.keyword_input = None
+        self.mode_keyword_input = None
+        self.mode_keyword_save_button = None
+        self.saved_mode_keyword = ""
         self.path_input = None
         self.device_status = None
         self.refresh_button = None
@@ -275,7 +278,45 @@ class ApkInstallPage(QWidget):
             self.on_mode_changed
         )
 
-        mode_row.addWidget(self.mode_combo, 1)
+        mode_row.addWidget(
+            self.mode_combo,
+            1
+        )
+
+        # 场景关键字输入框
+        self.mode_keyword_input = QLineEdit()
+
+        self.mode_keyword_input.setPlaceholderText(
+            "设置当前场景的 APK 匹配关键字"
+        )
+
+        mode_row.addWidget(
+            self.mode_keyword_input,
+            1
+        )
+
+        # 保存按钮
+        self.mode_keyword_save_button = QPushButton(
+            "保存"
+        )
+
+        self.mode_keyword_save_button.setObjectName(
+            "ModeKeywordSaveButton"
+        )
+
+        self.mode_keyword_save_button.setEnabled(False)
+
+        self.mode_keyword_save_button.clicked.connect(
+            self.save_mode_keyword
+        )
+
+        self.mode_keyword_input.textChanged.connect(
+            self.update_mode_keyword_save_state
+        )
+
+        mode_row.addWidget(
+            self.mode_keyword_save_button
+        )
 
         mode_layout.addLayout(mode_row)
 
@@ -699,6 +740,20 @@ class ApkInstallPage(QWidget):
                 background-color: #e1e9f3;
             }
 
+            QPushButton#ModeKeywordSaveButton {
+                background-color: #3478e5;
+                color: white;
+            }
+
+            QPushButton#ModeKeywordSaveButton:hover {
+                background-color: #2869d2;
+            }
+
+            QPushButton#ModeKeywordSaveButton:disabled {
+                background-color: #f3f5f8;
+                color: #c0c7d1;
+            }
+
             QPushButton#DangerButton {
                 background-color: #fff0ef;
                 color: #dc514b;
@@ -749,13 +804,6 @@ class ApkInstallPage(QWidget):
         if self.is_busy():
             return
 
-        config = self.MODES[mode]
-
-        self.mode_description.setText(
-            f"当前模式：{mode}    "
-            f"匹配规则：{config['description']}"
-        )
-
         self.matched_apks = []
 
         self.match_status.setText(
@@ -772,6 +820,7 @@ class ApkInstallPage(QWidget):
     def load_mode_config(self):
 
         current_dir = self.DEFAULT_DIR
+        current_keyword = ""
 
         try:
 
@@ -792,17 +841,83 @@ class ApkInstallPage(QWidget):
                         if line.startswith("DIR="):
                             current_dir = line[4:]
 
-                            break
+                        elif line.startswith("KEYWORD="):
+                            current_keyword = line[8:]
 
         except OSError as e:
 
             self.append_log(
-                f"读取目录配置失败：{e}"
+                f"读取配置失败：{e}"
             )
 
         self.path_input.setText(
             current_dir
         )
+
+        self.saved_mode_keyword = current_keyword
+
+        self.mode_keyword_input.setText(
+            current_keyword
+        )
+
+        self.update_mode_keyword_hint()
+        self.update_mode_keyword_save_state()
+
+    def update_mode_keyword_hint(self):
+
+        mode = self.current_mode()
+        config = self.current_mode_config()
+
+        keyword = self.saved_mode_keyword.strip()
+
+        keyword_text = keyword if keyword else "未设置"
+
+        self.mode_description.setText(
+            f"当前模式：{mode}    "
+            f"匹配规则：{config['description']}    "
+            f"当前关键字：{keyword_text}"
+        )
+
+        self.mode_description.setToolTip(
+            f"当前场景已保存的匹配关键字：{keyword_text}"
+        )
+
+    def update_mode_keyword_save_state(self):
+
+        current_keyword = self.mode_keyword_input.text().strip()
+
+        saved_keyword = self.saved_mode_keyword.strip()
+
+        self.mode_keyword_save_button.setEnabled(
+            current_keyword != saved_keyword
+        )
+
+    def save_mode_keyword(self):
+
+        current_keyword = self.mode_keyword_input.text().strip()
+
+        if current_keyword == self.saved_mode_keyword.strip():
+            self.mode_keyword_save_button.setEnabled(False)
+            return
+
+        old_keyword = self.saved_mode_keyword
+
+        self.saved_mode_keyword = current_keyword
+
+        if self.save_mode_config():
+
+            self.update_mode_keyword_hint()
+            self.update_mode_keyword_save_state()
+
+            self.append_log(
+                f"{self.current_mode()}匹配关键字已保存："
+                f"{current_keyword if current_keyword else '未设置'}"
+            )
+
+        else:
+
+            self.saved_mode_keyword = old_keyword
+            self.update_mode_keyword_save_state()
 
     def save_mode_config(self):
 
@@ -824,14 +939,19 @@ class ApkInstallPage(QWidget):
             ) as file:
 
                 file.write(
-                    f"DIR={current_dir}"
+                    f"DIR={current_dir}\n"
+                    f"KEYWORD={self.saved_mode_keyword}"
                 )
+
+            return True
 
         except OSError as e:
 
             self.append_log(
-                f"保存目录配置失败：{e}"
+                f"保存配置失败：{e}"
             )
+
+            return False
 
     # =====================================================
     # 日志
@@ -931,6 +1051,11 @@ class ApkInstallPage(QWidget):
             .replace(" ", "")
         )
 
+        mode_keyword = (
+            self.mode_keyword_input.text().strip()
+            .replace(" ", "")
+        )
+
         self.matched_apks = []
 
         if not os.path.isdir(directory):
@@ -951,8 +1076,6 @@ class ApkInstallPage(QWidget):
 
             return
 
-        self.save_mode_config()
-
         mode = self.current_mode()
 
         config = self.current_mode_config()
@@ -967,6 +1090,12 @@ class ApkInstallPage(QWidget):
                     continue
 
                 if keyword.lower() not in lower_name:
+                    continue
+
+                if (
+                        mode_keyword
+                        and mode_keyword.lower() not in lower_name
+                ):
                     continue
 
                 if (
@@ -1006,6 +1135,15 @@ class ApkInstallPage(QWidget):
 
         self.append_log(
             f"搜索规则：{config['description']}"
+        )
+
+        if mode_keyword:
+            self.append_log(
+                f"场景匹配关键字：{mode_keyword}"
+            )
+
+        self.append_log(
+            f"本次搜索关键字：{keyword}"
         )
 
         if count == 0:
@@ -1435,6 +1573,14 @@ class ApkInstallPage(QWidget):
     def set_busy(self, busy):
 
         self.mode_combo.setEnabled(not busy)
+
+        self.mode_keyword_input.setEnabled(not busy)
+
+        self.mode_keyword_save_button.setEnabled(
+            not busy
+            and self.mode_keyword_input.text().strip()
+            != self.saved_mode_keyword.strip()
+        )
 
         self.device_combo.setEnabled(not busy)
 
