@@ -1,8 +1,7 @@
 import os
 import shutil
-from pathlib import Path
 
-from PySide6.QtCore import QProcess, Qt, QPointF, QTimer
+from PySide6.QtCore import QProcess, Qt, QPointF, QTimer, QSettings
 from PySide6.QtGui import (
     QFont,
     QColor,
@@ -127,12 +126,12 @@ class ApkInstallPage(QWidget):
 
     MODES = {
         "测试版安装": {
-            "config": "config_install_path_test.txt",
-            "suffix": "_test.apk",
-            "description": "*关键字*_test.apk",
+            "settings_group": "apk_install/test",
+            "suffix": ".apk",
+            "description": "*关键字*.apk",
         },
         "正式版安装": {
-            "config": "config_install_path.txt",
+            "settings_group": "apk_install/release",
             "suffix": ".apk",
             "description": "*关键字*.apk",
         },
@@ -159,6 +158,9 @@ class ApkInstallPage(QWidget):
         self.refresh_button = None
         self.mode_description = None
         self.mode_combo = None
+
+        # 使用 QSettings 保存配置，Windows 下默认写入注册表
+        self.settings = QSettings("QTone", "WinToolBox")
 
         self.adb_path = (
                 shutil.which("adb")
@@ -200,8 +202,6 @@ class ApkInstallPage(QWidget):
 
         self.init_ui()
         self.setup_style()
-
-        self.load_mode_config()
 
         if self.adb_path:
 
@@ -287,7 +287,7 @@ class ApkInstallPage(QWidget):
         self.mode_keyword_input = QLineEdit()
 
         self.mode_keyword_input.setPlaceholderText(
-            "设置当前场景的 APK 匹配关键字"
+            "设置 APK 匹配关键字"
         )
 
         mode_row.addWidget(
@@ -410,6 +410,7 @@ class ApkInstallPage(QWidget):
         path_row = QHBoxLayout()
 
         self.path_input = QLineEdit()
+        self.path_input.setObjectName("PathInput")
 
         self.path_input.setPlaceholderText(
             "请选择 APK 所在目录"
@@ -700,6 +701,16 @@ class ApkInstallPage(QWidget):
                 border: 1px solid #4388e8;
             }
 
+            QLineEdit#PathInput[invalid="true"] {
+                border: 1px solid #e05252;
+                background-color: #fff5f5;
+                color: #dc514b;
+            }
+
+            QLineEdit#PathInput[invalid="true"]:focus {
+                border: 1px solid #e05252;
+            }
+
             QComboBox::drop-down {
                 subcontrol-origin: padding;
                 subcontrol-position: top right;
@@ -792,13 +803,6 @@ class ApkInstallPage(QWidget):
             self.current_mode()
         ]
 
-    def config_path(self):
-
-        return (
-                Path(__file__).resolve().parents[2]
-                / self.current_mode_config()["config"]
-        )
-
     def on_mode_changed(self, mode):
 
         if self.is_busy():
@@ -819,40 +823,21 @@ class ApkInstallPage(QWidget):
 
     def load_mode_config(self):
 
-        current_dir = self.DEFAULT_DIR
-        current_keyword = ""
+        config = self.current_mode_config()
+        settings_group = config["settings_group"]
 
-        try:
-
-            config_file = self.config_path()
-
-            if config_file.exists():
-
-                with open(
-                        config_file,
-                        "r",
-                        encoding="utf-8"
-                ) as file:
-
-                    for line in file:
-
-                        line = line.strip()
-
-                        if line.startswith("DIR="):
-                            current_dir = line[4:]
-
-                        elif line.startswith("KEYWORD="):
-                            current_keyword = line[8:]
-
-        except OSError as e:
-
-            self.append_log(
-                f"读取配置失败：{e}"
-            )
-
-        self.path_input.setText(
-            current_dir
+        current_dir = self.settings.value(
+            f"{settings_group}/directory",
+            self.DEFAULT_DIR
         )
+
+        current_keyword = self.settings.value(
+            f"{settings_group}/keyword",
+            ""
+        )
+
+        current_dir = str(current_dir or "")
+        current_keyword = str(current_keyword or "")
 
         self.saved_mode_keyword = current_keyword
 
@@ -860,8 +845,57 @@ class ApkInstallPage(QWidget):
             current_keyword
         )
 
+        if os.path.isdir(current_dir):
+
+            self.path_input.setText(current_dir)
+
+            self.set_directory_invalid(False)
+
+        else:
+
+            self.path_input.clear()
+
+            self.set_directory_invalid(True)
+
+            self.append_log(
+                f"已保存的 APK 目录不存在：{current_dir or '未设置'}"
+            )
+
+            self.append_log(
+                "请重新选择 APK 搜索目录"
+            )
+
         self.update_mode_keyword_hint()
         self.update_mode_keyword_save_state()
+
+    def set_directory_invalid(self, invalid):
+
+        self.path_input.setProperty(
+            "invalid",
+            invalid
+        )
+
+        if invalid:
+
+            self.path_input.setPlaceholderText(
+                "请重新选择 APK 目录"
+            )
+
+        else:
+
+            self.path_input.setPlaceholderText(
+                "请选择 APK 所在目录"
+            )
+
+        self.path_input.style().unpolish(
+            self.path_input
+        )
+
+        self.path_input.style().polish(
+            self.path_input
+        )
+
+        self.path_input.update()
 
     def update_mode_keyword_hint(self):
 
@@ -921,37 +955,34 @@ class ApkInstallPage(QWidget):
 
     def save_mode_config(self):
 
+        config = self.current_mode_config()
+        settings_group = config["settings_group"]
+
         current_dir = self.path_input.text().strip()
 
-        try:
-
-            config_file = self.config_path()
-
-            config_file.parent.mkdir(
-                parents=True,
-                exist_ok=True
+        # 只有目录有效时才更新保存的目录，
+        # 避免目录失效期间保存关键字时覆盖原目录配置。
+        if current_dir and os.path.isdir(current_dir):
+            self.settings.setValue(
+                f"{settings_group}/directory",
+                current_dir
             )
 
-            with open(
-                    config_file,
-                    "w",
-                    encoding="utf-8"
-            ) as file:
+        self.settings.setValue(
+            f"{settings_group}/keyword",
+            self.saved_mode_keyword
+        )
 
-                file.write(
-                    f"DIR={current_dir}\n"
-                    f"KEYWORD={self.saved_mode_keyword}"
-                )
+        self.settings.sync()
 
-            return True
-
-        except OSError as e:
-
+        if self.settings.status() != QSettings.Status.NoError:
             self.append_log(
-                f"保存配置失败：{e}"
+                "保存配置失败，请检查系统注册表写入权限"
             )
 
             return False
+
+        return True
 
     # =====================================================
     # 日志
@@ -1028,10 +1059,14 @@ class ApkInstallPage(QWidget):
             self,
             "选择 APK 搜索目录",
             self.path_input.text()
+            if os.path.isdir(self.path_input.text())
+            else os.path.expanduser("~")
         )
 
         if directory:
             self.path_input.setText(directory)
+
+            self.set_directory_invalid(False)
 
             self.save_mode_config()
 
@@ -1059,6 +1094,10 @@ class ApkInstallPage(QWidget):
         self.matched_apks = []
 
         if not os.path.isdir(directory):
+            self.path_input.clear()
+
+            self.set_directory_invalid(True)
+
             self.match_status.setText(
                 "APK 搜索目录不存在"
             )
@@ -1100,7 +1139,7 @@ class ApkInstallPage(QWidget):
 
                 if (
                         mode == "测试版安装"
-                        and not lower_name.endswith("_test.apk")
+                        and not lower_name.endswith(".apk")
                 ):
                     continue
 
