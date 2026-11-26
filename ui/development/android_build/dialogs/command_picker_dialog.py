@@ -21,7 +21,7 @@ class CommandPickerDialog(QDialog):
         super().__init__(parent)
 
         self.selected_command = ""
-        self.current_category = "全部命令"
+        self.current_category = "设备信息"
 
         self.setWindowTitle("选择常用命令")
         self.resize(820, 640)
@@ -84,6 +84,11 @@ class CommandPickerDialog(QDialog):
         self.category_buttons = {}
 
         for category in CATEGORIES:
+
+            # 去掉全部命令标签
+            if category == "全部命令":
+                continue
+
             button = QPushButton(category)
             button.setCheckable(True)
             button.setFixedHeight(32)
@@ -120,7 +125,8 @@ class CommandPickerDialog(QDialog):
 
         category_layout.addStretch()
 
-        self.category_buttons["全部命令"].setChecked(True)
+        # 默认选中设备信息
+        self.category_buttons["设备信息"].setChecked(True)
 
         category_scroll.setWidget(category_frame)
         main_layout.addWidget(category_scroll)
