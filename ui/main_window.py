@@ -35,6 +35,8 @@ class MainWindow(QMainWindow):
         self.top_layout = None
         self.sidebar_layout = None
         self.sidebar = None
+        self.nav_layout = None
+        self.nav_container = None
 
         self.setWindowTitle("WinToolBox")
 
@@ -57,7 +59,7 @@ class MainWindow(QMainWindow):
             ("🖥️", "系统"),
             ("💻", "开发"),
             ("📁", "文件"),
-            ("🧰", "日常")
+            ("🧩", "日常")
         ]
 
         self.setup_ui()
@@ -184,6 +186,14 @@ class MainWindow(QMainWindow):
         # 顶部标题区域与第一个导航按钮之间的间距
         self.sidebar_layout.addSpacing(20)
 
+        # 导航按钮容器
+        self.nav_container = QWidget()
+        self.nav_layout = QVBoxLayout(self.nav_container)
+        self.nav_layout.setContentsMargins(0, 0, 0, 0)
+
+        # 仅控制导航按钮之间的间距
+        self.nav_layout.setSpacing(10)
+
         # 导航按钮组
         self.button_group = QButtonGroup(self)
         self.button_group.setExclusive(True)
@@ -259,11 +269,14 @@ class MainWindow(QMainWindow):
             self.button_group.addButton(button, index)
             self.nav_buttons.append(button)
 
-            self.sidebar_layout.addWidget(button)
+            self.nav_layout.addWidget(button)
 
             button.clicked.connect(
                 lambda checked=False, i=index: self.switch_page(i)
             )
+
+        # 将导航按钮容器添加到侧边栏
+        self.sidebar_layout.addWidget(self.nav_container)
 
         self.sidebar_layout.addStretch()
 
