@@ -6,6 +6,7 @@ import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
 from PySide6.QtCore import Qt, QObject, Signal, QUrl
@@ -125,7 +126,7 @@ class FileTransferServer:
         self.save_directory = Path(save_directory)
         self.token = secrets.token_urlsafe(24)
 
-        self.shared_files = {}
+        self.shared_files: dict[str, Path] = {}
         self.lock = threading.Lock()
 
         self.signals = TransferSignals()
@@ -135,7 +136,7 @@ class FileTransferServer:
 
         self.local_ip = get_local_ip()
         self.address = (
-            f"http://{self.local_ip}:{TRANSFER_PORT}"
+            f"https://{self.local_ip}:{TRANSFER_PORT}"
             f"/?token={self.token}"
         )
 
@@ -163,7 +164,7 @@ class FileTransferServer:
 
         class RequestHandler(BaseHTTPRequestHandler):
 
-            def log_message(self, format_string, *args):
+            def log_message(self, format: str, *args: Any) -> None:  # type: ignore[reportShadowedBuiltins]
                 # 不在控制台输出 HTTP 访问日志
                 pass
 
@@ -268,7 +269,7 @@ class FileTransferServer:
                 with transfer_server.lock:
                     file_path = transfer_server.shared_files.get(file_id)
 
-                if not file_path or not file_path.is_file():
+                if file_path is None or not file_path.is_file():
                     self.send_error(404, "文件不存在")
                     return
 
@@ -868,6 +869,17 @@ class FileTransferPage(QWidget):
     def __init__(self):
         super().__init__()
 
+        self.progress_label = None
+        self.start_button = None
+        self.qr_label = None
+        self.shared_list = None
+        self.result_label = None
+        self.progress_bar = None
+        self.directory_input = None
+        self.copy_button = None
+        self.address_input = None
+        self.stop_button = None
+        self.server_status = None
         self.save_directory = str(Path.home() / "Downloads")
 
         self.shared_files = {}
