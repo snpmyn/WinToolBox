@@ -135,8 +135,9 @@ class FileTransferServer:
         self.server_thread = None
 
         self.local_ip = get_local_ip()
+        # noinspection HttpUrlsUsage
         self.address = (
-            f"https://{self.local_ip}:{TRANSFER_PORT}"
+            f"http://{self.local_ip}:{TRANSFER_PORT}"
             f"/?token={self.token}"
         )
 
