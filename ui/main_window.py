@@ -1,4 +1,8 @@
+from pathlib import Path
+
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QPixmap, QPainter
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -38,6 +42,13 @@ class MainWindow(QMainWindow):
         self.nav_layout = None
         self.nav_container = None
 
+        # SVG 图标目录
+        self.icon_dir = (
+                Path(__file__).resolve().parent.parent
+                / "assets"
+                / "icons"
+        )
+
         self.setWindowTitle("WinToolBox")
 
         # 是否已经完成首次居中
@@ -52,20 +63,41 @@ class MainWindow(QMainWindow):
         # 保存导航按钮内部控件
         self.nav_button_widgets = []
 
-        # 菜单数据：图标、名称
+        # 菜单数据：图标文件、名称
         self.menus = [
-            ("🏠", "首页"),
-            ("🌐", "网络"),
-            ("🖥️", "系统"),
-            ("💻", "开发"),
-            ("📁", "文件"),
-            ("🧩", "日常")
+            ("home.svg", "首页"),
+            ("network.svg", "网络"),
+            ("system.svg", "系统"),
+            ("development.svg", "开发"),
+            ("files.svg", "文件"),
+            ("daily.svg", "日常")
         ]
 
         self.setup_ui()
 
         # 根据屏幕尺寸调整窗口大小
         self.resize_window()
+
+    # 加载 SVG 图标
+    def load_svg_icon(self, filename):
+
+        icon_path = self.icon_dir / filename
+
+        renderer = QSvgRenderer(str(icon_path))
+
+        if not renderer.isValid():
+            raise FileNotFoundError(
+                f"SVG 图标加载失败：{icon_path}"
+            )
+
+        pixmap = QPixmap(24, 24)
+        pixmap.fill(Qt.GlobalColor.transparent)
+
+        painter = QPainter(pixmap)
+        renderer.render(painter)
+        painter.end()
+
+        return pixmap
 
     # 根据屏幕尺寸调整窗口大小
     def resize_window(self):
@@ -198,7 +230,7 @@ class MainWindow(QMainWindow):
         self.button_group = QButtonGroup(self)
         self.button_group.setExclusive(True)
 
-        for index, (icon, name) in enumerate(self.menus):
+        for index, (icon_file, name) in enumerate(self.menus):
             button = QPushButton()
             button.setCheckable(True)
             button.setFixedHeight(44)
@@ -212,14 +244,13 @@ class MainWindow(QMainWindow):
             # 左侧弹性空间
             button_layout.addStretch()
 
-            # 图标
-            icon_label = QLabel(icon)
-            icon_label.setFixedWidth(24)
+            # SVG 图标
+            icon_label = QLabel()
+            icon_label.setFixedSize(24, 24)
             icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            icon_label.setPixmap(self.load_svg_icon(icon_file))
 
             icon_label.setStyleSheet("""
-                color: white;
-                font-size: 17px;
                 background: transparent;
                 border: none;
             """)
@@ -333,9 +364,11 @@ class MainWindow(QMainWindow):
 
     # 清空顶部布局中的项
     def _clear_top_layout(self):
+
         while self.top_layout.count():
             item = self.top_layout.takeAt(0)
             widget = item.widget()
+
             if widget is not None:
                 widget.setParent(None)
 
