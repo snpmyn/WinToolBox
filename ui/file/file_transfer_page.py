@@ -32,7 +32,7 @@ MAX_FILE_SIZE = 10 * 1024 * 1024 * 1024
 
 
 def get_local_ip():
-    """获取当前局域网 IP。"""
+    """获取当前局域网 IP"""
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
@@ -59,7 +59,7 @@ def get_local_ip():
     return "127.0.0.1"
 
 
-def safe_filename(filename):
+def safe_filename(filename: str) -> str:
     """清理文件名，避免路径穿越和非法字符。"""
 
     filename = os.path.basename(filename)
@@ -79,7 +79,7 @@ def safe_filename(filename):
 
 
 def unique_path(directory, filename):
-    """避免覆盖已有文件。"""
+    """避免覆盖已有文件"""
 
     path = directory / filename
 
@@ -119,7 +119,7 @@ class TransferSignals(QObject):
 
 
 class FileTransferServer:
-    """提供手机浏览器访问的 HTTP 文件传输服务。"""
+    """提供手机浏览器访问的 HTTP 文件传输服务"""
 
     def __init__(self, save_directory):
 
@@ -1261,7 +1261,7 @@ class FileTransferPage(QWidget):
                 "请安装二维码库\npip install \"qrcode[pil]\""
             )
 
-        except Exception:
+        except (OSError, ValueError, TypeError):
 
             self.qr_label.setText("二维码生成失败")
 
