@@ -691,8 +691,8 @@ class OverviewPage(QWidget):
             return
 
         self.refresh_button.setEnabled(False)
-        self.refresh_button.setText("正在刷新...")
-        self.status_label.setText("正在获取网络信息...")
+        self.refresh_button.setText("正在刷新")
+        self.status_label.setText("🟠 正在获取网络信息")
 
         self.worker = NetworkWorker()
         self.worker.result_ready.connect(self.update_ui)
@@ -746,7 +746,7 @@ class OverviewPage(QWidget):
 
         self.on_adapter_change()
 
-        self.status_label.setText("网络信息已更新")
+        self.status_label.setText("🟢 网络信息已更新")
 
     # 切换网卡
     def on_adapter_change(self, name=None):
