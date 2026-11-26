@@ -1428,7 +1428,7 @@ class HolidayPage(QWidget):
         footer_layout.addStretch()
 
         self.info_button = QPushButton(
-            "数据说明"
+            "📋 数据说明"
         )
 
         self.info_button.clicked.connect(

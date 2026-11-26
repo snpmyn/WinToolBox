@@ -45,7 +45,7 @@ class CenteredArrow(QWidget):
         center_x = self.width() / 2
         center_y = self.height() / 2
 
-        offset = 5
+        offset = 3.5
 
         path = QPainterPath()
 
