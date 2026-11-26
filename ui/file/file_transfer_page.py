@@ -185,7 +185,8 @@ class FileTransferServer:
                 self.end_headers()
                 self.wfile.write(content)
 
-            def check_token(self, query):
+            @staticmethod
+            def check_token(query):
 
                 token = query.get("token", [""])[0]
 
