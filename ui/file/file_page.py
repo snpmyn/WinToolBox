@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QFrame
 )
 
+from ui.file.file_transfer_page import FileTransferPage
 from ui.file.image_compress_page import ImageCompressPage
 from ui.file.image_info_page import ImageInfoPage
 
@@ -81,6 +82,7 @@ class FilePage(QWidget):
         self.tools = [
             ("🖼️", "图片压缩", ImageCompressPage()),
             ("🔍", "图片信息", ImageInfoPage()),
+            ("📁", "文件传输", FileTransferPage()),
         ]
 
         self.stack = QStackedWidget()
