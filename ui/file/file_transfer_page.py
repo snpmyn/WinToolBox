@@ -237,6 +237,7 @@ class FileTransferServer:
         self.active_downloads: dict[str, DownloadTask] = {}
 
         self.local_ip = get_local_ip()
+        # noinspection HttpUrlsUsage
         self.address = f"http://{self.local_ip}:{TRANSFER_PORT}/?token={self.token}"
 
     def get_save_directory(self) -> Path:
