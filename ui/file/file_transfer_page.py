@@ -579,7 +579,8 @@ class FileTransferServer:
                     self.close_connection = True
                     return
 
-                websocket_key = self.headers.get("Sec-WebSocket-Key")
+                websocket_key: str = self.headers.get("Sec-WebSocket-Key") or ""
+
                 if not websocket_key:
                     self.send_error(400, "WebSocket Key 无效")
                     self.close_connection = True
