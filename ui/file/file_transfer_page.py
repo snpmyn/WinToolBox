@@ -40,6 +40,11 @@ GRID_COL_SPACING = 12
 GRID_ROW_SPACING = 12
 GRID_ROW_HEIGHT = 76
 
+# WebSocket 心跳及任务等待参数
+HEARTBEAT_INTERVAL = 15
+DOWNLOAD_START_TIMEOUT = 30
+DOWNLOAD_TIMEOUT = 3600
+
 
 def get_local_ip():
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -126,9 +131,6 @@ class WebSocketClient:
         self.closed = False
 
     def send_frame(self, opcode, data=b""):
-        if self.closed:
-            raise ConnectionError("手机连接已断开")
-
         if isinstance(data, str):
             data = data.encode("utf-8")
 
@@ -148,23 +150,31 @@ class WebSocketClient:
             self.connection.sendall(header + data)
 
     def send_text(self, data):
-        self.send_frame(0x1, json.dumps(data, ensure_ascii=False))
+        self.send_frame(
+            0x1,
+            json.dumps(data, ensure_ascii=False)
+        )
 
     def send_pong(self, data):
         self.send_frame(0xA, data)
 
     def close(self):
-        self.closed = True
+        # 通过发送锁，避免 close 与 sendall 并发操作同一连接
+        with self.send_lock:
+            if self.closed:
+                return
 
-        try:
-            self.connection.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
+            self.closed = True
 
-        try:
-            self.connection.close()
-        except OSError:
-            pass
+            try:
+                self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+            try:
+                self.connection.close()
+            except OSError:
+                pass
 
 
 class FileTransferServer:
@@ -212,6 +222,69 @@ class FileTransferServer:
         )
 
         self.server_thread.start()
+
+    def send_mobile_message(self, message):
+        """
+        始终使用当前最新的 WebSocket 连接发送消息。
+
+        WebSocket 发送失败只影响状态通知，不影响 HTTP 文件传输。
+        """
+        with self.mobile_client_lock:
+            client = self.mobile_client
+
+        if client is None or client.closed:
+            return False
+
+        try:
+            client.send_text(message)
+            return True
+        except (OSError, ConnectionError, RuntimeError) as e:
+            print(f"[WebSocket] 消息发送失败：{e}")
+
+            # 只有失败的仍然是当前连接，才清空
+            with self.mobile_client_lock:
+                if self.mobile_client is client:
+                    self.mobile_client = None
+
+            client.close()
+            return False
+
+    def send_download_snapshot(self, client):
+        """
+        新 WebSocket 连接建立后，同步当前活动下载任务。
+
+        注意：快照只恢复页面状态，不会让已经存在的下载任务
+        因为重连而重新创建。
+        """
+        with self.download_lock:
+            snapshots = []
+
+            for download_id, task in self.active_downloads.items():
+                snapshot = {
+                    "id": task["file_id"],
+                    "download_id": download_id,
+                    "name": task["name"],
+                    "size": task["total"],
+                    "current": task["current"],
+                    "total": task["total"],
+                    "status": task["status"],
+                    "download_url": task["download_url"],
+                }
+
+                snapshots.append(snapshot)
+
+        for snapshot in snapshots:
+            try:
+                if client.closed:
+                    return
+
+                client.send_text({
+                    "type": "task_snapshot",
+                    **snapshot
+                })
+
+            except (OSError, ConnectionError, RuntimeError):
+                return
 
     def create_handler(self):
         transfer_server = self
@@ -386,33 +459,47 @@ class FileTransferServer:
                 file_path = task["file_path"]
 
                 if not file_path.is_file():
-                    task["success"] = False
-                    task["message"] = "文件不存在"
+                    with transfer_server.download_lock:
+                        task["success"] = False
+                        task["status"] = "failed"
+                        task["message"] = "文件不存在"
+
                     task["event"].set()
                     self.send_error(404, "文件不存在")
                     return
 
-                file_size = file_path.stat().st_size
+                try:
+                    file_size = file_path.stat().st_size
+                except OSError as e:
+                    with transfer_server.download_lock:
+                        task["success"] = False
+                        task["status"] = "failed"
+                        task["message"] = str(e)
+
+                    task["event"].set()
+                    self.send_error(404, "无法读取文件")
+                    return
+
                 received = 0
                 success = False
                 message = "下载失败"
 
+                # 标记 HTTP 下载已经建立
+                with transfer_server.download_lock:
+                    task["status"] = "sending"
+                    task["total"] = file_size
+                    task["current"] = 0
+
+                # 通知失败不能影响 HTTP 下载
+                transfer_server.send_mobile_message({
+                    "type": "download_started",
+                    "id": file_id,
+                    "download_id": download_id
+                })
+
+                task["started_event"].set()
+
                 try:
-                    # 手机真正请求下载接口后，才通知电脑端
-                    try:
-                        task["client"].send_text({
-                            "type": "download_started",
-                            "id": file_id,
-                            "download_id": download_id
-                        })
-                    except Exception as e:
-                        print(
-                            f"[文件传输] 下载状态通知失败："
-                            f"{file_path.name}，{e}"
-                        )
-
-                    task["started_event"].set()
-
                     self.send_response(200)
                     self.send_header(
                         "Content-Type",
@@ -438,14 +525,31 @@ class FileTransferServer:
                             if not data:
                                 break
 
+                            # 写入并 flush 成功后，才计入实际发送量
                             self.wfile.write(data)
+                            self.wfile.flush()
+
                             received += len(data)
+
+                            with transfer_server.download_lock:
+                                task["current"] = received
+                                task["total"] = file_size
+                                task["status"] = "sending"
 
                             transfer_server.signals.send_progress.emit(
                                 file_id,
                                 received,
                                 file_size
                             )
+
+                            # WebSocket 推送失败不影响 HTTP 传输
+                            transfer_server.send_mobile_message({
+                                "type": "file_progress",
+                                "id": file_id,
+                                "download_id": download_id,
+                                "current": received,
+                                "total": file_size
+                            })
 
                     success = received == file_size
                     message = (
@@ -471,9 +575,26 @@ class FileTransferServer:
                     )
 
                 finally:
-                    task["success"] = success
-                    task["message"] = message
+                    with transfer_server.download_lock:
+                        task["success"] = success
+                        task["message"] = message
+                        task["current"] = received
+                        task["total"] = file_size
+                        task["status"] = (
+                            "success" if success else "failed"
+                        )
+
                     task["event"].set()
+
+                    if not success:
+                        transfer_server.send_mobile_message({
+                            "type": "file_error",
+                            "id": file_id,
+                            "download_id": download_id,
+                            "current": received,
+                            "total": file_size,
+                            "message": message
+                        })
 
             def handle_websocket(self):
                 if self.headers.get("Upgrade", "").lower() != "websocket":
@@ -487,8 +608,8 @@ class FileTransferServer:
                     return
 
                 accept_source = (
-                        websocket_key
-                        + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+                    websocket_key
+                    + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
                 )
 
                 accept_value = base64.b64encode(
@@ -569,10 +690,14 @@ class FileTransferServer:
                         continue
 
                     if opcode == 0x1:
-                        self.handle_mobile_message(payload)
+                        self.handle_mobile_message(client, payload)
 
-            def handle_mobile_message(self, payload):
-                """处理手机端发送的 WebSocket 消息"""
+            def handle_mobile_message(self, client, payload):
+                """处理手机端 WebSocket 消息，只接受当前连接的消息"""
+
+                with transfer_server.mobile_client_lock:
+                    if transfer_server.mobile_client is not client:
+                        return
 
                 try:
                     message = json.loads(
@@ -581,7 +706,22 @@ class FileTransferServer:
                 except (ValueError, UnicodeDecodeError):
                     return
 
-                if message.get("type") != "download_unavailable":
+                message_type = message.get("type")
+
+                # 浏览器 WebSocket API 不支持发送 ping opcode，
+                # 因此这里使用应用层 heartbeat / heartbeat_ack。
+                if message_type == "heartbeat":
+                    try:
+                        client.send_text({
+                            "type": "heartbeat_ack",
+                            "timestamp": message.get("timestamp")
+                        })
+                    except (OSError, ConnectionError):
+                        pass
+
+                    return
+
+                if message_type != "download_unavailable":
                     return
 
                 download_id = message.get("download_id", "")
@@ -594,14 +734,19 @@ class FileTransferServer:
                         download_id
                     )
 
-                if task is None:
-                    return
+                    if task is None:
+                        return
 
-                task["success"] = False
-                task["message"] = (
-                    "微信内置浏览器无法可靠自动下载，"
-                    "请通过右上角菜单选择「在浏览器打开」后重新传输"
-                )
+                    # 只有 HTTP 下载尚未开始时，才允许标记不可下载
+                    if task["started_event"].is_set():
+                        return
+
+                    task["success"] = False
+                    task["status"] = "failed"
+                    task["message"] = (
+                        "微信内置浏览器无法可靠自动下载，"
+                        "请通过右上角菜单选择「在浏览器打开」后重新传输"
+                    )
 
                 task["event"].set()
 
@@ -720,12 +865,20 @@ class FileTransferServer:
         return RequestHandler
 
     def register_mobile_client(self, client):
+        """
+        注册新连接时先替换当前连接，再关闭旧连接。
+
+        旧连接的 finally/unregister 不会清除新连接。
+        """
         with self.mobile_client_lock:
             old_client = self.mobile_client
             self.mobile_client = client
 
         if old_client and old_client is not client:
             old_client.close()
+
+        # 新连接建立后恢复活动任务状态
+        self.send_download_snapshot(client)
 
     def unregister_mobile_client(self, client):
         with self.mobile_client_lock:
@@ -737,8 +890,8 @@ class FileTransferServer:
     def has_mobile_client(self):
         with self.mobile_client_lock:
             return (
-                    self.mobile_client is not None
-                    and not self.mobile_client.closed
+                self.mobile_client is not None
+                and not self.mobile_client.closed
             )
 
     def set_shared_files(self, files):
@@ -781,17 +934,8 @@ class FileTransferServer:
         failed_count = 0
 
         try:
-            with self.mobile_client_lock:
-                client = self.mobile_client
-
-            if client is None or client.closed:
-                raise ConnectionError("手机连接已断开")
-
             for file_id, file_path in files:
                 download_id = uuid.uuid4().hex
-
-                if client.closed:
-                    raise ConnectionError("手机连接已断开")
 
                 try:
                     if not file_path.is_file():
@@ -799,10 +943,20 @@ class FileTransferServer:
 
                     file_size = file_path.stat().st_size
 
+                    download_url = (
+                        f"/receive/{file_id}"
+                        f"?token={self.token}"
+                        f"&download_id={download_id}"
+                    )
+
                     task = {
                         "file_id": file_id,
                         "file_path": file_path,
-                        "client": client,
+                        "name": file_path.name,
+                        "total": file_size,
+                        "current": 0,
+                        "status": "waiting",
+                        "download_url": download_url,
                         "started_event": threading.Event(),
                         "event": threading.Event(),
                         "success": False,
@@ -818,21 +972,21 @@ class FileTransferServer:
                         file_size
                     )
 
-                    client.send_text({
+                    # 使用当前 WebSocket 连接通知手机。
+                    # 如果刚好断线，重连后会通过任务快照恢复。
+                    self.send_mobile_message({
                         "type": "file_start",
                         "id": file_id,
                         "download_id": download_id,
                         "name": file_path.name,
                         "size": file_size,
-                        "download_url": (
-                            f"/receive/{file_id}"
-                            f"?token={self.token}"
-                            f"&download_id={download_id}"
-                        )
+                        "download_url": download_url
                     })
 
-                    # 等待手机真正请求 HTTP 下载接口，最多 30 秒
-                    started = task["started_event"].wait(timeout=30)
+                    # 等待手机真正请求 HTTP 下载接口
+                    started = task["started_event"].wait(
+                        timeout=DOWNLOAD_START_TIMEOUT
+                    )
 
                     if not started:
                         if task["event"].is_set():
@@ -842,8 +996,10 @@ class FileTransferServer:
                             "手机未建立下载连接，请检查手机浏览器是否允许下载"
                         )
 
-                    # 下载连接已经建立，等待文件传输完成
-                    completed = task["event"].wait(timeout=3600)
+                    # HTTP 已经建立后，WebSocket 是否断开不影响这里等待
+                    completed = task["event"].wait(
+                        timeout=DOWNLOAD_TIMEOUT
+                    )
 
                     if not completed:
                         raise TimeoutError("文件传输超时")
@@ -851,10 +1007,12 @@ class FileTransferServer:
                     if not task["success"]:
                         raise RuntimeError(task["message"])
 
-                    client.send_text({
+                    self.send_mobile_message({
                         "type": "file_end",
                         "id": file_id,
-                        "download_id": download_id
+                        "download_id": download_id,
+                        "current": file_size,
+                        "total": file_size
                     })
 
                     self.signals.send_finished.emit(
@@ -878,31 +1036,22 @@ class FileTransferServer:
                         f"[文件传输] {file_path.name} 失败：{e}"
                     )
 
-                    try:
-                        client.send_text({
-                            "type": "file_error",
-                            "id": file_id,
-                            "download_id": download_id,
-                            "message": str(e)
-                        })
-                    except Exception:
-                        pass
-
-                    if client.closed:
-                        break
+                    self.send_mobile_message({
+                        "type": "file_error",
+                        "id": file_id,
+                        "download_id": download_id,
+                        "message": str(e)
+                    })
 
                 finally:
                     with self.download_lock:
                         self.active_downloads.pop(download_id, None)
 
-            try:
-                client.send_text({
-                    "type": "transfer_end",
-                    "success": success_count,
-                    "failed": failed_count,
-                })
-            except Exception:
-                pass
+            self.send_mobile_message({
+                "type": "transfer_end",
+                "success": success_count,
+                "failed": failed_count,
+            })
 
             message = (
                 f"传输结束：成功 {success_count} 个，"
@@ -938,6 +1087,7 @@ class FileTransferServer:
         for task in tasks:
             task["success"] = False
             task["message"] = "服务已停止"
+            task["status"] = "failed"
             task["event"].set()
             task["started_event"].set()
 
@@ -1057,7 +1207,7 @@ MOBILE_HTML = r"""
 
         .file-item {
             display: flex;
-            align-items: center;
+            align-items: flex-start;
             gap: 12px;
             padding: 13px 0;
             border-bottom: 1px solid #f1f5f9;
@@ -1131,10 +1281,34 @@ MOBILE_HTML = r"""
         }
 
         .received-status {
-            color: #16a34a;
+            color: #64748b;
             font-size: 12px;
-            margin-top: 5px;
+            margin-top: 6px;
             line-height: 1.6;
+            word-break: break-all;
+        }
+
+        .receive-progress {
+            width: 100%;
+            height: 8px;
+            margin-top: 9px;
+            background: #e8edf3;
+            border-radius: 10px;
+            overflow: hidden;
+        }
+
+        .receive-progress-inner {
+            height: 100%;
+            width: 0;
+            background: #2563eb;
+            border-radius: 10px;
+            transition: width .15s;
+        }
+
+        .received-size {
+            margin-top: 5px;
+            color: #94a3b8;
+            font-size: 12px;
         }
 
         .wechat-warning {
@@ -1228,7 +1402,14 @@ const wechatWarning = document.getElementById("wechatWarning");
 const IS_WECHAT = /MicroMessenger/i.test(navigator.userAgent);
 
 let websocket = null;
-let currentFile = null;
+let reconnectTimer = null;
+let heartbeatTimer = null;
+let heartbeatTimeoutTimer = null;
+let lastHeartbeatAck = 0;
+let socketGeneration = 0;
+
+// 每个下载任务独立管理，不再使用单个 currentFile
+const receiveTasks = new Map();
 
 if (IS_WECHAT) {
     wechatWarning.style.display = "block";
@@ -1236,6 +1417,8 @@ if (IS_WECHAT) {
 
 
 function formatSize(size) {
+    size = Number(size) || 0;
+
     const units = ["B", "KB", "MB", "GB", "TB"];
 
     for (const unit of units) {
@@ -1247,6 +1430,85 @@ function formatSize(size) {
     }
 
     return size.toFixed(1) + " TB";
+}
+
+
+function setConnectionStatus(text, connected) {
+    connectionStatus.textContent = text;
+
+    if (connected) {
+        connectionDot.classList.add("connected");
+    } else {
+        connectionDot.classList.remove("connected");
+    }
+}
+
+
+function stopHeartbeat() {
+    if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+    }
+
+    if (heartbeatTimeoutTimer) {
+        clearTimeout(heartbeatTimeoutTimer);
+        heartbeatTimeoutTimer = null;
+    }
+}
+
+
+function startHeartbeat(ws, generation) {
+    stopHeartbeat();
+
+    lastHeartbeatAck = Date.now();
+
+    heartbeatTimer = setInterval(function() {
+
+        if (
+            websocket !== ws ||
+            generation !== socketGeneration ||
+            ws.readyState !== WebSocket.OPEN
+        ) {
+            return;
+        }
+
+        const now = Date.now();
+
+        // 超过 45 秒没有收到服务端 ACK，主动断开重连
+        if (now - lastHeartbeatAck > 45000) {
+            try {
+                ws.close();
+            } catch (e) {
+            }
+
+            return;
+        }
+
+        try {
+            ws.send(JSON.stringify({
+                type: "heartbeat",
+                timestamp: now
+            }));
+        } catch (e) {
+            try {
+                ws.close();
+            } catch (error) {
+            }
+        }
+
+    }, 15000);
+}
+
+
+function scheduleReconnect() {
+    if (reconnectTimer) {
+        return;
+    }
+
+    reconnectTimer = setTimeout(function() {
+        reconnectTimer = null;
+        connectReceiver();
+    }, 3000);
 }
 
 
@@ -1269,17 +1531,41 @@ function connectReceiver() {
         protocol + "//" + location.host +
         "/ws?token=" + encodeURIComponent(TOKEN);
 
-    websocket = new WebSocket(url);
+    const ws = new WebSocket(url);
+    const generation = ++socketGeneration;
 
-    websocket.onopen = function() {
-        connectionDot.classList.add("connected");
+    websocket = ws;
 
-        connectionStatus.textContent = IS_WECHAT
-            ? "已连接电脑，请在系统浏览器中接收文件"
-            : "已连接电脑，等待接收文件";
+    setConnectionStatus("正在连接电脑...", false);
+
+    ws.onopen = function() {
+
+        // 旧连接的事件不能修改新连接状态
+        if (
+            websocket !== ws ||
+            generation !== socketGeneration
+        ) {
+            return;
+        }
+
+        setConnectionStatus(
+            IS_WECHAT
+                ? "已连接电脑，请在系统浏览器中接收文件"
+                : "已连接电脑，等待接收文件",
+            true
+        );
+
+        startHeartbeat(ws, generation);
     };
 
-    websocket.onmessage = function(event) {
+    ws.onmessage = function(event) {
+
+        if (
+            websocket !== ws ||
+            generation !== socketGeneration
+        ) {
+            return;
+        }
 
         if (typeof event.data !== "string") {
             return;
@@ -1293,55 +1579,240 @@ function connectReceiver() {
             return;
         }
 
+        if (message.type === "heartbeat_ack") {
+            lastHeartbeatAck = Date.now();
+            return;
+        }
+
         handleServerMessage(message);
     };
 
-    websocket.onerror = function() {
-        connectionDot.classList.remove("connected");
-        connectionStatus.textContent = "连接异常，正在重连...";
+    ws.onerror = function() {
+
+        if (
+            websocket !== ws ||
+            generation !== socketGeneration
+        ) {
+            return;
+        }
+
+        setConnectionStatus("连接异常，正在重连...", false);
     };
 
-    websocket.onclose = function() {
-        connectionDot.classList.remove("connected");
-        connectionStatus.textContent = "连接断开，正在重连...";
+    ws.onclose = function() {
 
-        setTimeout(connectReceiver, 3000);
+        // 旧连接关闭时不能清除新连接，也不能重复安排重连
+        if (
+            websocket !== ws ||
+            generation !== socketGeneration
+        ) {
+            return;
+        }
+
+        websocket = null;
+
+        stopHeartbeat();
+
+        setConnectionStatus("连接断开，正在重连...", false);
+
+        scheduleReconnect();
     };
 }
 
 
 function sendWebSocketMessage(message) {
 
+    const ws = websocket;
+
     if (
-        websocket &&
-        websocket.readyState === WebSocket.OPEN
+        ws &&
+        ws.readyState === WebSocket.OPEN
     ) {
-        websocket.send(JSON.stringify(message));
+        try {
+            ws.send(JSON.stringify(message));
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    return false;
+}
+
+
+function createReceiveTask(message) {
+
+    const downloadId = message.download_id;
+
+    if (!downloadId) {
+        return null;
+    }
+
+    // 同一个任务重连后再次收到消息，不重复创建 DOM，
+    // 也不重复触发浏览器下载。
+    if (receiveTasks.has(downloadId)) {
+        return receiveTasks.get(downloadId);
+    }
+
+    if (
+        receivedList.children.length === 1 &&
+        receivedList.querySelector(".empty")
+    ) {
+        receivedList.innerHTML = "";
+    }
+
+    const item = document.createElement("div");
+    item.className = "file-item";
+    item.id = "receiving-" + downloadId;
+
+    const icon = document.createElement("div");
+    icon.className = "file-icon";
+    icon.textContent = "📄";
+
+    const info = document.createElement("div");
+    info.className = "file-info";
+
+    const name = document.createElement("div");
+    name.className = "file-name";
+    name.textContent = message.name || "未知文件";
+
+    const size = document.createElement("div");
+    size.className = "file-size";
+    size.textContent = formatSize(message.size || message.total || 0);
+
+    const status = document.createElement("div");
+    status.className = "received-status";
+    status.textContent = "等待下载";
+
+    const receiveProgress = document.createElement("div");
+    receiveProgress.className = "receive-progress";
+
+    const progressInner = document.createElement("div");
+    progressInner.className = "receive-progress-inner";
+
+    receiveProgress.appendChild(progressInner);
+
+    const receivedSize = document.createElement("div");
+    receivedSize.className = "received-size";
+
+    const total = Number(message.size || message.total || 0);
+
+    receivedSize.textContent =
+        formatSize(0) + " / " + formatSize(total);
+
+    info.appendChild(name);
+    info.appendChild(size);
+    info.appendChild(status);
+    info.appendChild(receiveProgress);
+    info.appendChild(receivedSize);
+
+    item.appendChild(icon);
+    item.appendChild(info);
+
+    receivedList.appendChild(item);
+
+    const task = {
+        id: message.id,
+        downloadId: downloadId,
+        name: message.name || "未知文件",
+        size: total,
+        current: 0,
+        status: "waiting",
+        downloadUrl: message.download_url || "",
+        item: item,
+        statusElement: status,
+        progressElement: progressInner,
+        sizeElement: receivedSize,
+        started: false
+    };
+
+    receiveTasks.set(downloadId, task);
+
+    return task;
+}
+
+
+function updateReceiveProgress(task, current, total) {
+
+    current = Math.max(0, Number(current) || 0);
+    total = Math.max(0, Number(total) || task.size || 0);
+
+    if (total > 0) {
+        current = Math.min(current, total);
+    }
+
+    task.current = current;
+    task.size = total;
+
+    const percent = total > 0
+        ? Math.min(100, current * 100 / total)
+        : 0;
+
+    task.progressElement.style.width = percent + "%";
+
+    task.sizeElement.textContent =
+        formatSize(current) + " / " + formatSize(total);
+}
+
+
+function updateReceiveStatus(task, status, message) {
+
+    task.status = status;
+
+    const labels = {
+        waiting: "等待下载",
+        sending: "正在下载",
+        success: "下载完成",
+        failed: "下载失败"
+    };
+
+    let text = labels[status] || status;
+
+    if (message) {
+        text += "：" + message;
+    }
+
+    task.statusElement.textContent = text;
+
+    if (status === "success") {
+        task.progressElement.style.background = "#16a34a";
+    } else if (status === "failed") {
+        task.progressElement.style.background = "#dc2626";
+    } else {
+        task.progressElement.style.background = "#2563eb";
     }
 }
 
 
 function startAutomaticDownload(message) {
 
-    currentFile = {
-        id: message.id,
-        downloadId: message.download_id,
-        name: message.name,
-        size: message.size
-    };
+    const task = createReceiveTask(message);
 
-    showReceivingFile(message);
+    if (!task) {
+        return;
+    }
+
+    task.downloadUrl = message.download_url || task.downloadUrl;
+
+    if (task.started) {
+        return;
+    }
 
     // 微信内置浏览器不尝试触发自动下载
     if (IS_WECHAT) {
 
-        updateFileStatus(
-            message.id,
-            "微信内无法自动下载，请通过右上角菜单选择「在浏览器打开」"
+        task.started = true;
+
+        updateReceiveStatus(
+            task,
+            "failed",
+            "请在系统浏览器中打开页面"
         );
 
-        connectionStatus.textContent =
-            "请在系统浏览器中打开此页面后重新传输";
+        setConnectionStatus(
+            "请在系统浏览器中打开此页面后重新传输",
+            true
+        );
 
         sendWebSocketMessage({
             type: "download_unavailable",
@@ -1351,15 +1822,14 @@ function startAutomaticDownload(message) {
         return;
     }
 
-    updateFileStatus(
-        message.id,
-        "等待浏览器建立下载连接..."
-    );
+    task.started = true;
+
+    updateReceiveStatus(task, "waiting");
 
     const link = document.createElement("a");
 
-    link.href = message.download_url;
-    link.download = message.name;
+    link.href = task.downloadUrl;
+    link.download = task.name;
     link.style.display = "none";
 
     document.body.appendChild(link);
@@ -1372,6 +1842,51 @@ function startAutomaticDownload(message) {
 }
 
 
+function handleTaskSnapshot(message) {
+
+    const task = createReceiveTask(message);
+
+    if (!task) {
+        return;
+    }
+
+    task.downloadUrl = message.download_url || task.downloadUrl;
+
+    updateReceiveProgress(
+        task,
+        message.current || 0,
+        message.total || message.size || 0
+    );
+
+    if (message.status === "success") {
+
+        updateReceiveProgress(
+            task,
+            message.total || message.size || 0,
+            message.total || message.size || 0
+        );
+
+        updateReceiveStatus(task, "success");
+        return;
+    }
+
+    if (message.status === "failed") {
+        updateReceiveStatus(task, "failed", "传输失败");
+        return;
+    }
+
+    if (message.status === "sending") {
+        updateReceiveStatus(task, "sending");
+        return;
+    }
+
+    // 任务尚未开始 HTTP 下载时，重连后恢复自动下载
+    if (!task.started && message.download_url) {
+        startAutomaticDownload(message);
+    }
+}
+
+
 function handleServerMessage(message) {
 
     if (message.type === "file_start") {
@@ -1380,115 +1895,91 @@ function handleServerMessage(message) {
         return;
     }
 
-    // 手机真正请求 HTTP 下载接口后，服务端才发送此消息
+    if (message.type === "task_snapshot") {
+
+        handleTaskSnapshot(message);
+        return;
+    }
+
     if (message.type === "download_started") {
 
-        updateFileStatus(
-            message.id,
-            "正在下载到手机..."
-        );
+        const task = receiveTasks.get(message.download_id);
 
-        connectionStatus.textContent =
-            "正在下载：" + (
-                currentFile ? currentFile.name : ""
+        if (task) {
+            updateReceiveStatus(task, "sending");
+        }
+
+        setConnectionStatus("正在接收文件...", true);
+        return;
+    }
+
+    if (message.type === "file_progress") {
+
+        const task = receiveTasks.get(message.download_id);
+
+        if (task) {
+            updateReceiveProgress(
+                task,
+                message.current,
+                message.total
             );
+
+            updateReceiveStatus(task, "sending");
+        }
 
         return;
     }
 
     if (message.type === "file_end") {
 
-        updateFileStatus(
-            message.id,
-            "下载完成"
-        );
+        const task = receiveTasks.get(message.download_id);
 
-        currentFile = null;
+        if (task) {
+            const total = Number(
+                message.total || task.size || 0
+            );
 
-        connectionStatus.textContent =
-            "文件接收完成，等待下一个文件";
+            updateReceiveProgress(task, total, total);
+            updateReceiveStatus(task, "success");
+        }
 
+        setConnectionStatus("文件接收完成，等待下一个文件", true);
         return;
     }
 
     if (message.type === "file_error") {
 
-        updateFileStatus(
-            message.id,
-            "下载失败：" + (message.message || "")
-        );
+        const task = receiveTasks.get(message.download_id);
 
-        currentFile = null;
+        if (task) {
+            if (message.current !== undefined) {
+                updateReceiveProgress(
+                    task,
+                    message.current,
+                    message.total || task.size
+                );
+            }
 
-        connectionStatus.textContent =
-            "文件下载失败";
+            updateReceiveStatus(
+                task,
+                "failed",
+                message.message || ""
+            );
+        }
 
+        setConnectionStatus("文件下载失败", true);
         return;
     }
 
     if (message.type === "transfer_end") {
 
-        connectionStatus.textContent =
+        setConnectionStatus(
             "传输完成：成功 " + message.success +
-            " 个，失败 " + message.failed + " 个";
+            " 个，失败 " + message.failed + " 个",
+            true
+        );
 
         return;
-    }
-}
-
-
-function showReceivingFile(message) {
-
-    if (
-        receivedList.children.length === 1 &&
-        receivedList.querySelector(".empty")
-    ) {
-        receivedList.innerHTML = "";
-    }
-
-    const item = document.createElement("div");
-    item.className = "file-item";
-    item.id = "receiving-" + message.id;
-
-    const icon = document.createElement("div");
-    icon.className = "file-icon";
-    icon.textContent = "📄";
-
-    const info = document.createElement("div");
-    info.className = "file-info";
-
-    const name = document.createElement("div");
-    name.className = "file-name";
-    name.textContent = message.name;
-
-    const size = document.createElement("div");
-    size.className = "file-size";
-    size.textContent = formatSize(message.size);
-
-    const status = document.createElement("div");
-    status.className = "received-status";
-    status.id = "receive-status-" + message.id;
-    status.textContent = "等待浏览器建立下载连接...";
-
-    info.appendChild(name);
-    info.appendChild(size);
-    info.appendChild(status);
-
-    item.appendChild(icon);
-    item.appendChild(info);
-
-    receivedList.appendChild(item);
-}
-
-
-function updateFileStatus(fileId, text) {
-
-    const status = document.getElementById(
-        "receive-status-" + fileId
-    );
-
-    if (status) {
-        status.textContent = text;
     }
 }
 
@@ -1550,7 +2041,7 @@ function uploadFile(file) {
 
                 uploadStatus.textContent =
                     "正在上传：" + file.name +
-                    "  "  + formatSize(event.loaded) +
+                    "  " + formatSize(event.loaded) +
                     " / " + formatSize(event.total);
             }
         };
@@ -2077,9 +2568,9 @@ class FileTransferPage(QWidget):
         """)
 
         visible_height = (
-                VISIBLE_GRID_ROWS * GRID_ROW_HEIGHT
-                + (VISIBLE_GRID_ROWS - 1) * GRID_ROW_SPACING
-                + 4
+            VISIBLE_GRID_ROWS * GRID_ROW_HEIGHT
+            + (VISIBLE_GRID_ROWS - 1) * GRID_ROW_SPACING
+            + 4
         )
 
         self.scroll_area.setMinimumHeight(visible_height)
@@ -2312,8 +2803,8 @@ class FileTransferPage(QWidget):
 
     def remove_shared_file(self):
         if (
-                not self.selected_file_id
-                or self.selected_file_id not in self.shared_files
+            not self.selected_file_id
+            or self.selected_file_id not in self.shared_files
         ):
             QMessageBox.information(
                 self,
