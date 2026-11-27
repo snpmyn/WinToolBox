@@ -732,32 +732,51 @@ class FileTransferServer:
                     return
 
                 filename = safe_filename(query.get("filename", ["received_file"])[0])
+
+                # temp_path 仅用于异常清理；实际文件操作使用明确非空的 Path
                 temp_path: Path | None = None
                 last_notify_time = 0.0
 
                 try:
                     file_size = int(self.headers.get("Content-Length", "-1"))
+
                     if file_size < 0:
                         raise ValueError("文件大小无效")
+
                     if file_size > MAX_FILE_SIZE:
                         raise ValueError("文件超过 10GB，暂不接收")
 
                     save_dir = transfer_server.get_save_directory()
                     save_dir.mkdir(parents=True, exist_ok=True)
+
                     target = unique_path(save_dir, filename)
-                    temp_path = target.with_name(
+
+                    temp_file_path: Path = target.with_name(
                         f"{target.name}.{uuid.uuid4().hex}.part"
                     )
 
-                    received = 0
-                    transfer_server.signals.upload_progress.emit(filename, 0, file_size)
+                    # 记录临时文件路径，供异常清理使用
+                    temp_path = temp_file_path
 
-                    with open(temp_path, "wb") as file:
+                    received = 0
+
+                    transfer_server.signals.upload_progress.emit(
+                        filename,
+                        0,
+                        file_size
+                    )
+
+                    # 使用 Path.open 明确二进制模式，避免类型推断为文本文件
+                    with temp_file_path.open("wb") as file:
                         while received < file_size:
+
                             if transfer_server.stop_event.is_set():
                                 raise ConnectionError("服务已停止")
 
-                            data = self.rfile.read(min(BUFFER_SIZE, file_size - received))
+                            data: bytes = self.rfile.read(
+                                min(BUFFER_SIZE, file_size - received)
+                            )
+
                             if not data:
                                 raise ConnectionError("上传中断")
 
@@ -765,19 +784,28 @@ class FileTransferServer:
                             received += len(data)
 
                             now = time.monotonic()
-                            if received >= file_size or (now - last_notify_time) >= PROGRESS_NOTIFY_INTERVAL:
+
+                            if (
+                                    received >= file_size
+                                    or (now - last_notify_time)
+                                    >= PROGRESS_NOTIFY_INTERVAL
+                            ):
                                 last_notify_time = now
+
                                 transfer_server.signals.upload_progress.emit(
                                     filename,
                                     received,
                                     file_size
                                 )
 
+                        # 在文件关闭之前完成 flush
+                        file.flush()
+
                     if transfer_server.stop_event.is_set():
                         raise ConnectionError("服务已停止")
 
-                    file.flush()
-                    os.replace(temp_path, target)
+                    # 使用非空 Path 局部变量进行替换
+                    os.replace(temp_file_path, target)
                     temp_path = None
 
                     transfer_server.signals.upload_finished.emit(
@@ -785,10 +813,18 @@ class FileTransferServer:
                         True,
                         f"已保存到：{target}"
                     )
-                    self.send_json(200, {"success": True, "message": "上传成功"})
+
+                    self.send_json(
+                        200,
+                        {
+                            "success": True,
+                            "message": "上传成功"
+                        }
+                    )
 
                 except (OSError, ValueError, ConnectionError) as e:
-                    if temp_path and temp_path.exists():
+
+                    if temp_path is not None and temp_path.exists():
                         try:
                             temp_path.unlink()
                         except OSError:
@@ -801,7 +837,13 @@ class FileTransferServer:
                     )
 
                     try:
-                        self.send_json(400, {"success": False, "message": str(e)})
+                        self.send_json(
+                            400,
+                            {
+                                "success": False,
+                                "message": str(e)
+                            }
+                        )
                     except OSError:
                         pass
 
