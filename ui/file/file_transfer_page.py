@@ -10,7 +10,7 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 from urllib.parse import parse_qs, quote, urlparse
 
 from PySide6.QtCore import Qt, QObject, Signal, QUrl, QRectF, QTimer
@@ -45,6 +45,20 @@ GRID_ROW_HEIGHT = 76
 DOWNLOAD_START_TIMEOUT = 25
 DOWNLOAD_TIMEOUT = 3600
 PROGRESS_NOTIFY_INTERVAL = 0.12
+
+
+class DownloadTask(TypedDict):
+    file_id: str
+    file_path: Path
+    name: str
+    total: int
+    current: int
+    status: str
+    download_url: str
+    started_event: threading.Event
+    event: threading.Event
+    success: bool
+    message: str
 
 
 def _is_preferred_lan_ip(ip: str) -> bool:
@@ -220,7 +234,7 @@ class FileTransferServer:
         self.stop_event = threading.Event()
 
         self.download_lock = threading.Lock()
-        self.active_downloads: dict[str, dict[str, Any]] = {}
+        self.active_downloads: dict[str, DownloadTask] = {}
 
         self.local_ip = get_local_ip()
         self.address = f"http://{self.local_ip}:{TRANSFER_PORT}/?token={self.token}"
@@ -952,7 +966,7 @@ class FileTransferServer:
                         f"&download_id={download_id}"
                     )
 
-                    task = {
+                    task: DownloadTask = {
                         "file_id": file_id,
                         "file_path": file_path,
                         "name": file_path.name,
