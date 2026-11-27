@@ -2015,7 +2015,7 @@ class FileTransferPage(QWidget):
         self.grid_container.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
         self.grid_layout = QGridLayout(self.grid_container)
-        self.grid_layout.setContentsMargins(0, 0, 2, 0)
+        self.grid_layout.setContentsMargins(0, 0, 0, 0)
         self.grid_layout.setHorizontalSpacing(GRID_COL_SPACING)
         self.grid_layout.setVerticalSpacing(GRID_ROW_SPACING)
 
@@ -2028,6 +2028,46 @@ class FileTransferPage(QWidget):
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+
+        # 直接设置竖向滚动条样式，确保滑块圆角生效
+        self.scroll_area.verticalScrollBar().setStyleSheet("""
+            QScrollBar:vertical {
+                width: 10px;
+                margin: 6px 0px;
+                background: transparent;
+                border: none;
+            }
+
+            QScrollBar::groove:vertical {
+                background: transparent;
+                border: none;
+            }
+
+            QScrollBar::handle:vertical {
+                background: #94a3b8;
+                border: none;
+                border-radius: 5px;
+                min-height: 36px;
+            }
+
+            QScrollBar::handle:vertical:hover {
+                background: #64748b;
+            }
+
+            QScrollBar::add-line:vertical,
+            QScrollBar::sub-line:vertical {
+                height: 0px;
+                border: none;
+                background: transparent;
+            }
+
+            QScrollBar::add-page:vertical,
+            QScrollBar::sub-page:vertical {
+                background: transparent;
+                border: none;
+            }
+        """)
+
         visible_height = (
                 VISIBLE_GRID_ROWS * GRID_ROW_HEIGHT
                 + (VISIBLE_GRID_ROWS - 1) * GRID_ROW_SPACING
@@ -2035,6 +2075,14 @@ class FileTransferPage(QWidget):
         )
         self.scroll_area.setMinimumHeight(visible_height)
         self.scroll_area.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+        self.scroll_area.verticalScrollBar().rangeChanged.connect(
+            self.update_scrollbar_spacing
+        )
+        self.update_scrollbar_spacing(
+            self.scroll_area.verticalScrollBar().minimum(),
+            self.scroll_area.verticalScrollBar().maximum()
+        )
 
         shared_layout.addWidget(self.scroll_area, 1)
 
@@ -2106,6 +2154,15 @@ class FileTransferPage(QWidget):
         progress_layout.addWidget(self.result_label)
 
         main_layout.addWidget(progress_card)
+
+    # 出现垂直滚动条时在滚动条左侧增加间距，无滚动条时不占额外宽度
+    def update_scrollbar_spacing(self, _min_val: int, max_val: int):
+
+        if not self.grid_layout:
+            return
+
+        right_spacing = 10 if max_val > 0 else 0
+        self.grid_layout.setContentsMargins(0, 0, right_spacing, 0)
 
     # 启动 HTTP 服务
     def start_server(self):
@@ -2508,7 +2565,7 @@ class FileTransferPage(QWidget):
             QMessageBox.information(
                 self,
                 "提示",
-                "请先添加要发送的文件"
+                "请先添加文件"
             )
             return
 
