@@ -18,20 +18,28 @@ from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
     QHBoxLayout,
+    QGridLayout,
+    QScrollArea,
     QLabel,
     QPushButton,
     QFrame,
-    QListWidget,
-    QListWidgetItem,
     QFileDialog,
     QMessageBox,
     QProgressBar,
     QLineEdit,
+    QSizePolicy,
 )
 
 TRANSFER_PORT = 8765
 BUFFER_SIZE = 1024 * 256
 MAX_FILE_SIZE = 10 * 1024 * 1024 * 1024
+
+# 共享文件网格配置（固定三列、可见三行，超出允许垂直滑动）
+GRID_COLUMNS = 3
+VISIBLE_GRID_ROWS = 3
+GRID_COL_SPACING = 12
+GRID_ROW_SPACING = 12
+GRID_ROW_HEIGHT = 76
 
 
 def get_local_ip():
@@ -86,7 +94,7 @@ def unique_path(directory, filename):
 
     path = directory / filename
 
-    if not path.exists:
+    if not path.exists():
         return path
 
     stem = path.stem
@@ -1636,6 +1644,146 @@ setInterval(loadFiles, 10000);
 """
 
 
+class SharedFileCard(QFrame):
+    """单个共享文件网格卡片"""
+
+    clicked = Signal(str)
+
+    def __init__(self, file_id: str, file_name: str, size_text: str, parent=None):
+        super().__init__(parent)
+        self.file_id = file_id
+        self.selected = False
+
+        self.setObjectName("sharedFileCard")
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setFixedHeight(GRID_ROW_HEIGHT)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 5, 10, 7)
+        layout.setSpacing(4)
+
+        # 第一行：文件名置于左上顶部
+        self.name_label = QLabel(f"📄  {file_name}")
+        self.name_label.setToolTip(file_name)
+        self.name_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self.name_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.name_label.setStyleSheet("""
+            QLabel {
+                border: none;
+                background: transparent;
+                font-size: 13px;
+                font-weight: 500;
+                color: #334155;
+                padding-top: 0px;
+                margin-top: 0px;
+            }
+        """)
+        layout.addWidget(self.name_label)
+        layout.addStretch(1)
+
+        # 第二行：文件大小（带图标）与进度条按 50% : 50% 比例设置
+        bottom_layout = QHBoxLayout()
+        bottom_layout.setContentsMargins(0, 0, 0, 0)
+        bottom_layout.setSpacing(8)
+
+        size_box = QWidget()
+        size_box.setStyleSheet("background: transparent; border: none;")
+        size_box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+
+        size_layout = QHBoxLayout(size_box)
+        size_layout.setContentsMargins(0, 0, 0, 0)
+        size_layout.setSpacing(4)
+
+        size_icon = QLabel("📦")
+        size_icon.setStyleSheet("""
+            QLabel {
+                border: none;
+                background: transparent;
+                font-size: 11px;
+                color: #64748b;
+            }
+        """)
+        size_icon.setFixedWidth(16)
+
+        self.size_label = QLabel(size_text)
+        self.size_label.setToolTip(size_text)
+        self.size_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.size_label.setStyleSheet("""
+            QLabel {
+                border: none;
+                background: transparent;
+                font-size: 12px;
+                color: #64748b;
+            }
+        """)
+
+        size_layout.addWidget(size_icon)
+        size_layout.addWidget(self.size_label, 1)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setFormat("%p%")
+        self.progress_bar.setFixedHeight(12)
+        self.progress_bar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.progress_bar.setStyleSheet("""
+            QProgressBar {
+                height: 12px;
+                min-height: 12px;
+                max-height: 12px;
+                border: none;
+                border-radius: 6px;
+                background-color: #e8edf3;
+                text-align: center;
+                font-size: 9px;
+                color: #475569;
+            }
+
+            QProgressBar::chunk {
+                border: none;
+                border-radius: 6px;
+                background-color: #cbd5e1;
+            }
+        """)
+
+        bottom_layout.addWidget(size_box, 1)
+        bottom_layout.addWidget(self.progress_bar, 1)
+
+        layout.addLayout(bottom_layout)
+        self.update_style()
+
+    def set_selected(self, selected: bool):
+        self.selected = selected
+        self.update_style()
+
+    def update_style(self):
+        if self.selected:
+            self.setStyleSheet("""
+                QFrame#sharedFileCard {
+                    background-color: #eff6ff;
+                    border: 1px solid #2563eb;
+                    border-radius: 8px;
+                }
+            """)
+        else:
+            self.setStyleSheet("""
+                QFrame#sharedFileCard {
+                    background-color: #ffffff;
+                    border: 1px solid #e2e8f0;
+                    border-radius: 8px;
+                }
+                QFrame#sharedFileCard:hover {
+                    border-color: #93c5fd;
+                    background-color: #f8fafc;
+                }
+            """)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.clicked.emit(self.file_id)
+        super().mousePressEvent(event)
+
+
 class FileTransferPage(QWidget):
 
     def __init__(self):
@@ -1645,7 +1793,9 @@ class FileTransferPage(QWidget):
         self.start_button = None
         self.send_button = None
         self.qr_label = None
-        self.shared_list = None
+        self.scroll_area = None
+        self.grid_container = None
+        self.grid_layout = None
         self.result_label = None
         self.progress_bar = None
         self.directory_input = None
@@ -1657,6 +1807,8 @@ class FileTransferPage(QWidget):
         self.save_directory = str(Path.home() / "Downloads")
 
         self.shared_files = {}
+        self.selected_file_id = None
+        self.file_cards = {}
         self.transfer_server = None
 
         self.progress_widgets = {}
@@ -1677,6 +1829,15 @@ class FileTransferPage(QWidget):
                 background-color: white;
                 border: 1px solid #e8edf3;
                 border-radius: 10px;
+            }
+
+            QScrollArea#sharedGridScroll {
+                border: none;
+                background-color: transparent;
+            }
+
+            QScrollArea#sharedGridScroll > QWidget > QWidget {
+                background-color: transparent;
             }
 
             QLabel {
@@ -1709,23 +1870,6 @@ class FileTransferPage(QWidget):
             QPushButton#danger {
                 background-color: #fef2f2;
                 color: #dc2626;
-            }
-
-            QListWidget {
-                border: none;
-                outline: none;
-                background-color: transparent;
-                font-size: 13px;
-            }
-
-            QListWidget::item {
-                padding: 6px;
-                border-radius: 6px;
-            }
-
-            QListWidget::item:selected {
-                background-color: #e8f0fe;
-                color: #2563eb;
             }
 
             QLineEdit {
@@ -1834,6 +1978,7 @@ class FileTransferPage(QWidget):
         # 电脑共享文件区域
         shared_card = QFrame()
         shared_card.setObjectName("card")
+        shared_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
         shared_layout = QVBoxLayout(shared_card)
         shared_layout.setContentsMargins(18, 16, 18, 16)
@@ -1865,12 +2010,35 @@ class FileTransferPage(QWidget):
 
         shared_layout.addLayout(shared_title_layout)
 
-        self.shared_list = QListWidget()
-        self.shared_list.setMinimumHeight(150)
+        # 三列网格容器 + 滑动区域（可见三行，超出允许垂直滑动）
+        self.grid_container = QWidget()
+        self.grid_container.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
-        shared_layout.addWidget(self.shared_list)
+        self.grid_layout = QGridLayout(self.grid_container)
+        self.grid_layout.setContentsMargins(0, 0, 2, 0)
+        self.grid_layout.setHorizontalSpacing(GRID_COL_SPACING)
+        self.grid_layout.setVerticalSpacing(GRID_ROW_SPACING)
 
-        main_layout.addWidget(shared_card)
+        for col in range(GRID_COLUMNS):
+            self.grid_layout.setColumnStretch(col, 1)
+
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setObjectName("sharedGridScroll")
+        self.scroll_area.setWidget(self.grid_container)
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        visible_height = (
+                VISIBLE_GRID_ROWS * GRID_ROW_HEIGHT
+                + (VISIBLE_GRID_ROWS - 1) * GRID_ROW_SPACING
+                + 4
+        )
+        self.scroll_area.setMinimumHeight(visible_height)
+        self.scroll_area.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+        shared_layout.addWidget(self.scroll_area, 1)
+
+        main_layout.addWidget(shared_card, 1)
 
         # 接收目录
         directory_card = QFrame()
@@ -1938,8 +2106,6 @@ class FileTransferPage(QWidget):
         progress_layout.addWidget(self.result_label)
 
         main_layout.addWidget(progress_card)
-
-        main_layout.addStretch()
 
     # 启动 HTTP 服务
     def start_server(self):
@@ -2123,12 +2289,18 @@ class FileTransferPage(QWidget):
         self.refresh_shared_list()
         self.update_server_shared_files()
 
+    # 选中单个文件卡片
+    def on_file_card_clicked(self, file_id: str):
+
+        self.selected_file_id = file_id
+
+        for cid, card in self.file_cards.items():
+            card.set_selected(cid == file_id)
+
     # 移除共享文件
     def remove_shared_file(self):
 
-        item = self.shared_list.currentItem()
-
-        if not item:
+        if not self.selected_file_id or self.selected_file_id not in self.shared_files:
             QMessageBox.information(
                 self,
                 "提示",
@@ -2136,93 +2308,68 @@ class FileTransferPage(QWidget):
             )
             return
 
-        file_id = item.data(Qt.UserRole)
+        file_id = self.selected_file_id
 
         self.shared_files.pop(file_id, None)
         self.transfer_progress.pop(file_id, None)
+        self.selected_file_id = None
 
         self.refresh_shared_list()
         self.update_server_shared_files()
 
-    # 更新电脑共享文件列表
+    # 更新电脑共享文件网格（支持超出三行滑动）
     def refresh_shared_list(self):
 
-        self.shared_list.clear()
+        if not self.grid_layout:
+            return
+
+        while self.grid_layout.count():
+            item = self.grid_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+        self.file_cards.clear()
         self.progress_widgets.clear()
 
-        for file_id, path in self.shared_files.items():
+        if self.selected_file_id not in self.shared_files:
+            self.selected_file_id = None
+
+        items = list(self.shared_files.items())
+        total_rows = max(
+            VISIBLE_GRID_ROWS,
+            (len(items) + GRID_COLUMNS - 1) // GRID_COLUMNS
+        )
+
+        for r in range(total_rows):
+            self.grid_layout.setRowStretch(r, 1)
+
+        for idx, (file_id, path) in enumerate(items):
+            row = idx // GRID_COLUMNS
+            col = idx % GRID_COLUMNS
 
             try:
                 file_size = path.stat().st_size
                 size_text = format_size(file_size)
 
             except OSError:
-                file_size = 0
                 size_text = "文件不可用"
 
-            item = QListWidgetItem()
-            item.setData(Qt.UserRole, file_id)
-
-            self.shared_list.addItem(item)
-
-            row_widget = QWidget()
-
-            row_layout = QVBoxLayout(row_widget)
-            row_layout.setContentsMargins(8, 5, 8, 5)
-            row_layout.setSpacing(5)
-
-            info_layout = QHBoxLayout()
-            info_layout.setContentsMargins(0, 0, 0, 0)
-
-            name_label = QLabel(f"📄  {path.name}")
-            name_label.setStyleSheet(
-                "font-size: 13px; color: #334155;"
+            card = SharedFileCard(
+                file_id,
+                path.name,
+                size_text,
+                self.grid_container
             )
+            card.set_selected(file_id == self.selected_file_id)
+            card.clicked.connect(self.on_file_card_clicked)
 
-            size_label = QLabel(size_text)
-            size_label.setStyleSheet(
-                "font-size: 12px; color: #94a3b8;"
-            )
+            self.grid_layout.addWidget(card, row, col)
+            self.file_cards[file_id] = card
+            self.progress_widgets[file_id] = card.progress_bar
 
-            info_layout.addWidget(name_label)
-            info_layout.addStretch()
-            info_layout.addWidget(size_label)
-
-            progress_bar = QProgressBar()
-            progress_bar.setRange(0, 100)
-            progress_bar.setValue(0)
-            progress_bar.setFormat("%p%")
-
-            progress_bar.setStyleSheet("""
-                QProgressBar {
-                    height: 7px;
-                    border: none;
-                    border-radius: 3px;
-                    background-color: #e8edf3;
-                }
-
-                QProgressBar::chunk {
-                    border-radius: 3px;
-                    background-color: #cbd5e1;
-                }
-            """)
-
-            row_layout.addLayout(info_layout)
-            row_layout.addWidget(progress_bar)
-
-            self.shared_list.setItemWidget(
-                item,
-                row_widget
-            )
-
-            self.progress_widgets[file_id] = progress_bar
-
-            state = self.transfer_progress.get(file_id)
-
-            if state:
+            if file_id in self.transfer_progress:
                 self.apply_progress_state(file_id)
-
-            item.setSizeHint(row_widget.sizeHint())
 
     # 更新单个文件的进度条状态
     def apply_progress_state(self, file_id):
@@ -2254,14 +2401,20 @@ class FileTransferPage(QWidget):
 
             progress_bar.setStyleSheet("""
                 QProgressBar {
-                    height: 7px;
+                    height: 12px;
+                    min-height: 12px;
+                    max-height: 12px;
                     border: none;
-                    border-radius: 3px;
+                    border-radius: 6px;
                     background-color: #e8edf3;
+                    text-align: center;
+                    font-size: 9px;
+                    color: #ffffff;
                 }
 
                 QProgressBar::chunk {
-                    border-radius: 3px;
+                    border: none;
+                    border-radius: 6px;
                     background-color: #16a34a;
                 }
             """)
@@ -2270,14 +2423,20 @@ class FileTransferPage(QWidget):
 
             progress_bar.setStyleSheet("""
                 QProgressBar {
-                    height: 7px;
+                    height: 12px;
+                    min-height: 12px;
+                    max-height: 12px;
                     border: none;
-                    border-radius: 3px;
+                    border-radius: 6px;
                     background-color: #e8edf3;
+                    text-align: center;
+                    font-size: 9px;
+                    color: #475569;
                 }
 
                 QProgressBar::chunk {
-                    border-radius: 3px;
+                    border: none;
+                    border-radius: 6px;
                     background-color: #dc2626;
                 }
             """)
@@ -2286,14 +2445,20 @@ class FileTransferPage(QWidget):
 
             progress_bar.setStyleSheet("""
                 QProgressBar {
-                    height: 7px;
+                    height: 12px;
+                    min-height: 12px;
+                    max-height: 12px;
                     border: none;
-                    border-radius: 3px;
+                    border-radius: 6px;
                     background-color: #e8edf3;
+                    text-align: center;
+                    font-size: 9px;
+                    color: #475569;
                 }
 
                 QProgressBar::chunk {
-                    border-radius: 3px;
+                    border: none;
+                    border-radius: 6px;
                     background-color: #2563eb;
                 }
             """)
@@ -2302,14 +2467,20 @@ class FileTransferPage(QWidget):
 
             progress_bar.setStyleSheet("""
                 QProgressBar {
-                    height: 7px;
+                    height: 12px;
+                    min-height: 12px;
+                    max-height: 12px;
                     border: none;
-                    border-radius: 3px;
+                    border-radius: 6px;
                     background-color: #e8edf3;
+                    text-align: center;
+                    font-size: 9px;
+                    color: #475569;
                 }
 
                 QProgressBar::chunk {
-                    border-radius: 3px;
+                    border: none;
+                    border-radius: 6px;
                     background-color: #cbd5e1;
                 }
             """)
