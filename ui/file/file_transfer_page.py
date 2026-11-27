@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
-from PySide6.QtCore import Qt, QObject, Signal, QUrl
-from PySide6.QtGui import QPixmap, QDesktopServices
+from PySide6.QtCore import Qt, QObject, Signal, QUrl, QRectF
+from PySide6.QtGui import QPixmap, QDesktopServices, QPainter, QColor, QPainterPath
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
@@ -34,7 +34,6 @@ TRANSFER_PORT = 8765
 BUFFER_SIZE = 1024 * 256
 MAX_FILE_SIZE = 10 * 1024 * 1024 * 1024
 
-# 共享文件网格配置（固定三列、可见三行，超出允许垂直滑动）
 GRID_COLUMNS = 3
 VISIBLE_GRID_ROWS = 3
 GRID_COL_SPACING = 12
@@ -43,17 +42,13 @@ GRID_ROW_HEIGHT = 76
 
 
 def get_local_ip():
-    """获取当前局域网 IP"""
-
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
     try:
         sock.connect(("8.8.8.8", 80))
         return sock.getsockname()[0]
-
     except OSError:
         pass
-
     finally:
         sock.close()
 
@@ -63,7 +58,6 @@ def get_local_ip():
         for address in addresses:
             if not address.startswith("127."):
                 return address
-
     except OSError:
         pass
 
@@ -71,8 +65,6 @@ def get_local_ip():
 
 
 def safe_filename(filename: str) -> str:
-    """清理文件名，避免路径穿越和非法字符。"""
-
     filename = os.path.basename(filename)
     filename = filename.replace("/", "_").replace("\\", "_")
 
@@ -83,15 +75,10 @@ def safe_filename(filename: str) -> str:
 
     filename = filename.strip(" .")
 
-    if not filename:
-        return "received_file"
-
-    return filename
+    return filename or "received_file"
 
 
 def unique_path(directory, filename):
-    """避免覆盖已有文件"""
-
     path = directory / filename
 
     if not path.exists():
@@ -112,7 +99,6 @@ def unique_path(directory, filename):
 
 def format_size(size):
     size = float(size)
-
     units = ["B", "KB", "MB", "GB", "TB"]
 
     for unit in units:
@@ -134,16 +120,12 @@ class TransferSignals(QObject):
 
 
 class WebSocketClient:
-    """手机浏览器 WebSocket 连接"""
-
     def __init__(self, connection):
-
         self.connection = connection
         self.send_lock = threading.Lock()
         self.closed = False
 
     def send_frame(self, opcode, data=b""):
-
         if self.closed:
             raise ConnectionError("手机连接已断开")
 
@@ -153,47 +135,25 @@ class WebSocketClient:
         length = len(data)
 
         if length < 126:
-            header = bytes([
-                0x80 | opcode,
-                length
-            ])
-
+            header = bytes([0x80 | opcode, length])
         elif length <= 65535:
-            header = bytes([
-                0x80 | opcode,
-                126
-            ]) + struct.pack("!H", length)
-
+            header = bytes([0x80 | opcode, 126]) + struct.pack("!H", length)
         else:
-            header = bytes([
-                0x80 | opcode,
-                127
-            ]) + struct.pack("!Q", length)
+            header = bytes([0x80 | opcode, 127]) + struct.pack("!Q", length)
 
         with self.send_lock:
-
             if self.closed:
                 raise ConnectionError("手机连接已断开")
 
             self.connection.sendall(header + data)
 
     def send_text(self, data):
-
-        self.send_frame(
-            0x1,
-            json.dumps(data, ensure_ascii=False)
-        )
-
-    def send_binary(self, data):
-
-        self.send_frame(0x2, data)
+        self.send_frame(0x1, json.dumps(data, ensure_ascii=False))
 
     def send_pong(self, data):
-
         self.send_frame(0xA, data)
 
     def close(self):
-
         self.closed = True
 
         try:
@@ -208,10 +168,7 @@ class WebSocketClient:
 
 
 class FileTransferServer:
-    """提供手机浏览器访问的 HTTP 文件传输服务"""
-
     def __init__(self, save_directory):
-
         self.save_directory = Path(save_directory)
         self.token = secrets.token_urlsafe(24)
 
@@ -229,16 +186,17 @@ class FileTransferServer:
         self.transfer_lock = threading.Lock()
         self.transfer_running = False
 
+        self.download_lock = threading.Lock()
+        self.active_downloads = {}
+
         self.local_ip = get_local_ip()
 
-        # noinspection HttpUrlsUsage
         self.address = (
             f"http://{self.local_ip}:{TRANSFER_PORT}"
             f"/?token={self.token}"
         )
 
     def start(self):
-
         handler = self.create_handler()
 
         self.http_server = ThreadingHTTPServer(
@@ -256,7 +214,6 @@ class FileTransferServer:
         self.server_thread.start()
 
     def create_handler(self):
-
         transfer_server = self
 
         class RequestHandler(BaseHTTPRequestHandler):
@@ -265,7 +222,6 @@ class FileTransferServer:
                 pass
 
             def send_json(self, status, data):
-
                 content = json.dumps(
                     data,
                     ensure_ascii=False
@@ -286,7 +242,6 @@ class FileTransferServer:
 
             @staticmethod
             def check_token(query):
-
                 token = query.get("token", [""])[0]
 
                 return secrets.compare_digest(
@@ -295,7 +250,6 @@ class FileTransferServer:
                 )
 
             def do_GET(self):
-
                 parsed = urlparse(self.path)
                 query = parse_qs(parsed.query)
 
@@ -320,10 +274,15 @@ class FileTransferServer:
                     self.download_file(file_id)
                     return
 
+                if parsed.path.startswith("/receive/"):
+                    file_id = parsed.path.split("/")[-1]
+                    download_id = query.get("download_id", [""])[0]
+                    self.download_to_mobile(file_id, download_id)
+                    return
+
                 self.send_error(404)
 
             def show_mobile_page(self):
-
                 html = MOBILE_HTML.replace(
                     "__TOKEN__",
                     json.dumps(transfer_server.token)
@@ -346,7 +305,6 @@ class FileTransferServer:
                 self.wfile.write(content)
 
             def show_shared_files(self):
-
                 with transfer_server.lock:
                     files = list(
                         transfer_server.shared_files.items()
@@ -355,7 +313,6 @@ class FileTransferServer:
                 result = []
 
                 for file_id, file_path in files:
-
                     if not file_path.is_file():
                         continue
 
@@ -365,14 +322,12 @@ class FileTransferServer:
                             "name": file_path.name,
                             "size": file_path.stat().st_size,
                         })
-
                     except OSError:
                         continue
 
                 self.send_json(200, result)
 
             def download_file(self, file_id):
-
                 with transfer_server.lock:
                     file_path = transfer_server.shared_files.get(file_id)
 
@@ -401,7 +356,6 @@ class FileTransferServer:
                     self.end_headers()
 
                     with open(file_path, "rb") as file:
-
                         while True:
                             data = file.read(BUFFER_SIZE)
 
@@ -413,9 +367,115 @@ class FileTransferServer:
                 except (OSError, ConnectionError):
                     pass
 
-            def handle_websocket(self):
-                """建立手机浏览器 WebSocket 接收通道"""
+            def download_to_mobile(self, file_id, download_id):
+                """手机浏览器通过 HTTP 分块下载文件"""
 
+                if not download_id:
+                    self.send_error(400, "下载任务无效")
+                    return
+
+                with transfer_server.download_lock:
+                    task = transfer_server.active_downloads.get(
+                        download_id
+                    )
+
+                if task is None or task["file_id"] != file_id:
+                    self.send_error(404, "下载任务不存在")
+                    return
+
+                file_path = task["file_path"]
+
+                if not file_path.is_file():
+                    task["success"] = False
+                    task["message"] = "文件不存在"
+                    task["event"].set()
+                    self.send_error(404, "文件不存在")
+                    return
+
+                file_size = file_path.stat().st_size
+                received = 0
+                success = False
+                message = "下载失败"
+
+                try:
+                    # 手机真正请求下载接口后，才通知电脑端
+                    try:
+                        task["client"].send_text({
+                            "type": "download_started",
+                            "id": file_id,
+                            "download_id": download_id
+                        })
+                    except Exception as e:
+                        print(
+                            f"[文件传输] 下载状态通知失败："
+                            f"{file_path.name}，{e}"
+                        )
+
+                    task["started_event"].set()
+
+                    self.send_response(200)
+                    self.send_header(
+                        "Content-Type",
+                        "application/octet-stream"
+                    )
+                    self.send_header(
+                        "Content-Length",
+                        str(file_size)
+                    )
+                    self.send_header(
+                        "Content-Disposition",
+                        "attachment; filename*=UTF-8''"
+                        + quote(file_path.name)
+                    )
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+
+                    with open(file_path, "rb") as file:
+                        while True:
+                            data = file.read(BUFFER_SIZE)
+
+                            if not data:
+                                break
+
+                            self.wfile.write(data)
+                            received += len(data)
+
+                            transfer_server.signals.send_progress.emit(
+                                file_id,
+                                received,
+                                file_size
+                            )
+
+                    success = received == file_size
+                    message = (
+                        "发送完成"
+                        if success
+                        else "文件传输不完整"
+                    )
+
+                    print(
+                        f"[文件传输] {file_path.name}："
+                        f"发送 {received}/{file_size} 字节，"
+                        f"{message}"
+                    )
+
+                except (OSError, ConnectionError) as e:
+                    message = str(e)
+
+                    print(
+                        f"[文件传输] {file_path.name}："
+                        f"连接中断，已发送 "
+                        f"{received}/{file_size} 字节，"
+                        f"异常：{repr(e)}"
+                    )
+
+                finally:
+                    task["success"] = success
+                    task["message"] = message
+                    task["event"].set()
+
+            def handle_websocket(self):
                 if self.headers.get("Upgrade", "").lower() != "websocket":
                     self.send_error(400, "WebSocket 升级请求无效")
                     return
@@ -449,7 +509,6 @@ class FileTransferServer:
                     self.connection.sendall(
                         response.encode("ascii")
                     )
-
                 except OSError:
                     return
 
@@ -459,20 +518,15 @@ class FileTransferServer:
 
                 try:
                     self.receive_websocket_frames(client)
-
                 except (OSError, ConnectionError, ValueError):
                     pass
-
                 finally:
                     transfer_server.unregister_mobile_client(client)
 
             def receive_websocket_frames(self, client):
-                """接收浏览器发来的 WebSocket 控制帧"""
-
                 connection = self.connection
 
                 while True:
-
                     first = self.recv_exact(connection, 2)
 
                     if not first:
@@ -499,10 +553,7 @@ class FileTransferServer:
                     if masked:
                         mask = self.recv_exact(connection, 4)
 
-                    payload = self.recv_exact(
-                        connection,
-                        length
-                    )
+                    payload = self.recv_exact(connection, length)
 
                     if masked:
                         payload = bytes(
@@ -515,17 +566,51 @@ class FileTransferServer:
 
                     if opcode == 0x9:
                         client.send_pong(payload)
+                        continue
+
+                    if opcode == 0x1:
+                        self.handle_mobile_message(payload)
+
+            def handle_mobile_message(self, payload):
+                """处理手机端发送的 WebSocket 消息"""
+
+                try:
+                    message = json.loads(
+                        payload.decode("utf-8")
+                    )
+                except (ValueError, UnicodeDecodeError):
+                    return
+
+                if message.get("type") != "download_unavailable":
+                    return
+
+                download_id = message.get("download_id", "")
+
+                if not download_id:
+                    return
+
+                with transfer_server.download_lock:
+                    task = transfer_server.active_downloads.get(
+                        download_id
+                    )
+
+                if task is None:
+                    return
+
+                task["success"] = False
+                task["message"] = (
+                    "微信内置浏览器无法可靠自动下载，"
+                    "请通过右上角菜单选择「在浏览器打开」后重新传输"
+                )
+
+                task["event"].set()
 
             @staticmethod
             def recv_exact(connection, length):
-
                 data = bytearray()
 
                 while len(data) < length:
-
-                    chunk = connection.recv(
-                        length - len(data)
-                    )
+                    chunk = connection.recv(length - len(data))
 
                     if not chunk:
                         raise ConnectionError("WebSocket 连接关闭")
@@ -535,7 +620,6 @@ class FileTransferServer:
                 return bytes(data)
 
             def do_POST(self):
-
                 parsed = urlparse(self.path)
                 query = parse_qs(parsed.query)
 
@@ -580,9 +664,7 @@ class FileTransferServer:
 
                     try:
                         with open(temp_path, "wb") as file:
-
                             while received < file_size:
-
                                 data = self.rfile.read(
                                     min(
                                         BUFFER_SIZE,
@@ -621,7 +703,6 @@ class FileTransferServer:
                     })
 
                 except Exception as e:
-
                     transfer_server.signals.upload_finished.emit(
                         filename,
                         False,
@@ -639,7 +720,6 @@ class FileTransferServer:
         return RequestHandler
 
     def register_mobile_client(self, client):
-
         with self.mobile_client_lock:
             old_client = self.mobile_client
             self.mobile_client = client
@@ -648,7 +728,6 @@ class FileTransferServer:
             old_client.close()
 
     def unregister_mobile_client(self, client):
-
         with self.mobile_client_lock:
             if self.mobile_client is client:
                 self.mobile_client = None
@@ -656,7 +735,6 @@ class FileTransferServer:
         client.close()
 
     def has_mobile_client(self):
-
         with self.mobile_client_lock:
             return (
                     self.mobile_client is not None
@@ -664,18 +742,14 @@ class FileTransferServer:
             )
 
     def set_shared_files(self, files):
-
         with self.lock:
             self.shared_files = dict(files)
 
     def start_transfer(self):
-        """电脑端主动向手机发送全部共享文件"""
-
         if not self.has_mobile_client():
             return False, "手机尚未连接，请先使用手机扫码打开页面"
 
         with self.transfer_lock:
-
             if self.transfer_running:
                 return False, "文件正在传输中，请勿重复操作"
 
@@ -701,13 +775,12 @@ class FileTransferServer:
         return True, "已开始向手机发送文件"
 
     def send_files_to_mobile(self, files):
-        """逐个文件发送，手机端接收后暂存在网页内存中"""
+        """通知手机自动下载，等待 HTTP 下载连接建立及传输完成"""
 
         success_count = 0
         failed_count = 0
 
         try:
-
             with self.mobile_client_lock:
                 client = self.mobile_client
 
@@ -715,25 +788,29 @@ class FileTransferServer:
                 raise ConnectionError("手机连接已断开")
 
             for file_id, file_path in files:
+                download_id = uuid.uuid4().hex
+
+                if client.closed:
+                    raise ConnectionError("手机连接已断开")
 
                 try:
-
-                    if client.closed:
-                        raise ConnectionError("手机连接已断开")
-
                     if not file_path.is_file():
                         raise FileNotFoundError("文件不存在")
 
                     file_size = file_path.stat().st_size
 
-                    client.send_text({
-                        "type": "file_start",
-                        "id": file_id,
-                        "name": file_path.name,
-                        "size": file_size,
-                    })
+                    task = {
+                        "file_id": file_id,
+                        "file_path": file_path,
+                        "client": client,
+                        "started_event": threading.Event(),
+                        "event": threading.Event(),
+                        "success": False,
+                        "message": "等待手机建立下载连接"
+                    }
 
-                    sent = 0
+                    with self.download_lock:
+                        self.active_downloads[download_id] = task
 
                     self.signals.send_progress.emit(
                         file_id,
@@ -741,31 +818,43 @@ class FileTransferServer:
                         file_size
                     )
 
-                    with open(file_path, "rb") as file:
+                    client.send_text({
+                        "type": "file_start",
+                        "id": file_id,
+                        "download_id": download_id,
+                        "name": file_path.name,
+                        "size": file_size,
+                        "download_url": (
+                            f"/receive/{file_id}"
+                            f"?token={self.token}"
+                            f"&download_id={download_id}"
+                        )
+                    })
 
-                        while True:
+                    # 等待手机真正请求 HTTP 下载接口，最多 30 秒
+                    started = task["started_event"].wait(timeout=30)
 
-                            if client.closed:
-                                raise ConnectionError("手机连接已断开")
+                    if not started:
+                        if task["event"].is_set():
+                            raise RuntimeError(task["message"])
 
-                            data = file.read(BUFFER_SIZE)
+                        raise TimeoutError(
+                            "手机未建立下载连接，请检查手机浏览器是否允许下载"
+                        )
 
-                            if not data:
-                                break
+                    # 下载连接已经建立，等待文件传输完成
+                    completed = task["event"].wait(timeout=3600)
 
-                            client.send_binary(data)
+                    if not completed:
+                        raise TimeoutError("文件传输超时")
 
-                            sent += len(data)
-
-                            self.signals.send_progress.emit(
-                                file_id,
-                                sent,
-                                file_size
-                            )
+                    if not task["success"]:
+                        raise RuntimeError(task["message"])
 
                     client.send_text({
                         "type": "file_end",
                         "id": file_id,
+                        "download_id": download_id
                     })
 
                     self.signals.send_finished.emit(
@@ -777,7 +866,6 @@ class FileTransferServer:
                     success_count += 1
 
                 except Exception as e:
-
                     self.signals.send_finished.emit(
                         file_id,
                         False,
@@ -786,14 +874,35 @@ class FileTransferServer:
 
                     failed_count += 1
 
+                    print(
+                        f"[文件传输] {file_path.name} 失败：{e}"
+                    )
+
+                    try:
+                        client.send_text({
+                            "type": "file_error",
+                            "id": file_id,
+                            "download_id": download_id,
+                            "message": str(e)
+                        })
+                    except Exception:
+                        pass
+
                     if client.closed:
                         break
 
-            client.send_text({
-                "type": "transfer_end",
-                "success": success_count,
-                "failed": failed_count,
-            })
+                finally:
+                    with self.download_lock:
+                        self.active_downloads.pop(download_id, None)
+
+            try:
+                client.send_text({
+                    "type": "transfer_end",
+                    "success": success_count,
+                    "failed": failed_count,
+                })
+            except Exception:
+                pass
 
             message = (
                 f"传输结束：成功 {success_count} 个，"
@@ -806,25 +915,31 @@ class FileTransferServer:
             )
 
         except Exception as e:
-
             self.signals.transfer_finished.emit(
                 False,
                 f"传输失败：{e}"
             )
 
         finally:
-
             with self.transfer_lock:
                 self.transfer_running = False
 
     def stop(self):
-
         with self.mobile_client_lock:
             client = self.mobile_client
             self.mobile_client = None
 
         if client:
             client.close()
+
+        with self.download_lock:
+            tasks = list(self.active_downloads.values())
+
+        for task in tasks:
+            task["success"] = False
+            task["message"] = "服务已停止"
+            task["event"].set()
+            task["started_event"].set()
 
         if self.http_server:
             self.http_server.shutdown()
@@ -929,6 +1044,7 @@ MOBILE_HTML = r"""
             height: 100%;
             width: 0;
             background: #2563eb;
+            border-radius: 10px;
             transition: width .15s;
         }
 
@@ -980,31 +1096,11 @@ MOBILE_HTML = r"""
             font-size: 12px;
         }
 
-        .download {
-            flex-shrink: 0;
-            padding: 8px 12px;
-            color: white;
-            background: #2563eb;
-            border-radius: 6px;
-            text-decoration: none;
-            font-size: 13px;
-        }
-
         .empty {
             padding: 24px 0;
             color: #94a3b8;
             text-align: center;
             font-size: 13px;
-        }
-
-        .refresh {
-            float: right;
-            border: none;
-            background: #eff6ff;
-            color: #2563eb;
-            padding: 6px 12px;
-            border-radius: 6px;
-            font-size: 12px;
         }
 
         .tip {
@@ -1038,21 +1134,19 @@ MOBILE_HTML = r"""
             color: #16a34a;
             font-size: 12px;
             margin-top: 5px;
+            line-height: 1.6;
         }
 
-        .received-progress {
-            width: 100%;
-            height: 5px;
-            margin-top: 8px;
-            background: #e8edf3;
-            border-radius: 10px;
-            overflow: hidden;
-        }
-
-        .received-progress-inner {
-            height: 100%;
-            width: 0;
-            background: #2563eb;
+        .wechat-warning {
+            display: none;
+            padding: 12px 14px;
+            margin-bottom: 16px;
+            border: 1px solid #fed7aa;
+            border-radius: 9px;
+            background: #fff7ed;
+            color: #c2410c;
+            font-size: 13px;
+            line-height: 1.8;
         }
     </style>
 </head>
@@ -1069,6 +1163,13 @@ MOBILE_HTML = r"""
     <div class="connection-status">
         <span class="connection-dot" id="connectionDot"></span>
         <span id="connectionStatus">正在连接电脑...</span>
+    </div>
+
+    <div class="wechat-warning" id="wechatWarning">
+        <strong>当前正在使用微信内置浏览器</strong><br>
+        微信内置浏览器无法可靠地自动下载文件。<br>
+        请点击微信右上角「…」，选择「在浏览器打开」。<br>
+        在系统浏览器打开后，电脑端点击「开始传输」，手机即可自动下载，无需再次操作。
     </div>
 
     <div class="card">
@@ -1099,33 +1200,12 @@ MOBILE_HTML = r"""
 
         <div class="card-title">电脑发送到手机</div>
 
-        <div style="font-size:14px;font-weight:500;margin-bottom:8px;">
-            已接收文件
-        </div>
-
         <div id="receivedList">
             <div class="empty">等待电脑发送文件</div>
         </div>
 
-        <div class="tip" style="margin-bottom:20px;">
-            电脑点击「开始传输」后，文件会自动传输到此页面并显示。
-        </div>
-
-        <div style="border-top:1px solid #f1f5f9;padding-top:16px;">
-
-            <div class="card-title">
-                电脑共享文件
-                <button class="refresh" onclick="loadFiles()">刷新</button>
-            </div>
-
-            <div id="fileList">
-                <div class="empty">正在加载文件...</div>
-            </div>
-
-            <div class="tip">
-                点击文件右侧的下载按钮，即可将电脑共享文件下载到手机。
-            </div>
-
+        <div class="tip">
+            电脑点击「开始传输」后，文件会自动下载到手机。
         </div>
 
     </div>
@@ -1139,16 +1219,21 @@ const fileInput = document.getElementById("fileInput");
 const progress = document.getElementById("progress");
 const progressInner = document.getElementById("progressInner");
 const uploadStatus = document.getElementById("uploadStatus");
-const fileList = document.getElementById("fileList");
 const receivedList = document.getElementById("receivedList");
 
 const connectionDot = document.getElementById("connectionDot");
 const connectionStatus = document.getElementById("connectionStatus");
+const wechatWarning = document.getElementById("wechatWarning");
+
+const IS_WECHAT = /MicroMessenger/i.test(navigator.userAgent);
 
 let websocket = null;
 let currentFile = null;
 
-const receivedFiles = [];
+if (IS_WECHAT) {
+    wechatWarning.style.display = "block";
+}
+
 
 function formatSize(size) {
     const units = ["B", "KB", "MB", "GB", "TB"];
@@ -1165,7 +1250,6 @@ function formatSize(size) {
 }
 
 
-// 建立电脑与手机之间的接收连接
 function connectReceiver() {
 
     if (
@@ -1187,46 +1271,37 @@ function connectReceiver() {
 
     websocket = new WebSocket(url);
 
-    websocket.binaryType = "blob";
-
     websocket.onopen = function() {
-
         connectionDot.classList.add("connected");
-        connectionStatus.textContent = "已连接电脑，等待接收文件";
+
+        connectionStatus.textContent = IS_WECHAT
+            ? "已连接电脑，请在系统浏览器中接收文件"
+            : "已连接电脑，等待接收文件";
     };
 
     websocket.onmessage = function(event) {
 
-        if (typeof event.data === "string") {
-
-            let message;
-
-            try {
-                message = JSON.parse(event.data);
-            } catch (e) {
-                return;
-            }
-
-            handleServerMessage(message);
-
-        } else {
-
-            if (currentFile) {
-                currentFile.chunks.push(event.data);
-                currentFile.received += event.data.size;
-                updateReceivedProgress();
-            }
+        if (typeof event.data !== "string") {
+            return;
         }
+
+        let message;
+
+        try {
+            message = JSON.parse(event.data);
+        } catch (e) {
+            return;
+        }
+
+        handleServerMessage(message);
     };
 
     websocket.onerror = function() {
-
         connectionDot.classList.remove("connected");
         connectionStatus.textContent = "连接异常，正在重连...";
     };
 
     websocket.onclose = function() {
-
         connectionDot.classList.remove("connected");
         connectionStatus.textContent = "连接断开，正在重连...";
 
@@ -1235,45 +1310,118 @@ function connectReceiver() {
 }
 
 
-// 处理电脑发来的控制消息
+function sendWebSocketMessage(message) {
+
+    if (
+        websocket &&
+        websocket.readyState === WebSocket.OPEN
+    ) {
+        websocket.send(JSON.stringify(message));
+    }
+}
+
+
+function startAutomaticDownload(message) {
+
+    currentFile = {
+        id: message.id,
+        downloadId: message.download_id,
+        name: message.name,
+        size: message.size
+    };
+
+    showReceivingFile(message);
+
+    // 微信内置浏览器不尝试触发自动下载
+    if (IS_WECHAT) {
+
+        updateFileStatus(
+            message.id,
+            "微信内无法自动下载，请通过右上角菜单选择「在浏览器打开」"
+        );
+
+        connectionStatus.textContent =
+            "请在系统浏览器中打开此页面后重新传输";
+
+        sendWebSocketMessage({
+            type: "download_unavailable",
+            download_id: message.download_id
+        });
+
+        return;
+    }
+
+    updateFileStatus(
+        message.id,
+        "等待浏览器建立下载连接..."
+    );
+
+    const link = document.createElement("a");
+
+    link.href = message.download_url;
+    link.download = message.name;
+    link.style.display = "none";
+
+    document.body.appendChild(link);
+
+    link.click();
+
+    setTimeout(function() {
+        link.remove();
+    }, 1000);
+}
+
+
 function handleServerMessage(message) {
 
     if (message.type === "file_start") {
 
-        currentFile = {
-            id: message.id,
-            name: message.name,
-            size: message.size,
-            received: 0,
-            chunks: []
-        };
+        startAutomaticDownload(message);
+        return;
+    }
+
+    // 手机真正请求 HTTP 下载接口后，服务端才发送此消息
+    if (message.type === "download_started") {
+
+        updateFileStatus(
+            message.id,
+            "正在下载到手机..."
+        );
 
         connectionStatus.textContent =
-            "正在接收：" + message.name;
-
-        showReceivingFile();
+            "正在下载：" + (
+                currentFile ? currentFile.name : ""
+            );
 
         return;
     }
 
     if (message.type === "file_end") {
 
-        if (!currentFile) {
-            return;
-        }
-
-        const blob = new Blob(currentFile.chunks);
-
-        receivedFiles.push({
-            id: currentFile.id,
-            name: currentFile.name,
-            size: currentFile.size,
-            blob: blob
-        });
-
-        renderReceivedFiles();
+        updateFileStatus(
+            message.id,
+            "下载完成"
+        );
 
         currentFile = null;
+
+        connectionStatus.textContent =
+            "文件接收完成，等待下一个文件";
+
+        return;
+    }
+
+    if (message.type === "file_error") {
+
+        updateFileStatus(
+            message.id,
+            "下载失败：" + (message.message || "")
+        );
+
+        currentFile = null;
+
+        connectionStatus.textContent =
+            "文件下载失败";
 
         return;
     }
@@ -1289,172 +1437,62 @@ function handleServerMessage(message) {
 }
 
 
-// 显示正在接收的文件
-function showReceivingFile() {
+function showReceivingFile(message) {
 
-    if (!currentFile) {
-        return;
+    if (
+        receivedList.children.length === 1 &&
+        receivedList.querySelector(".empty")
+    ) {
+        receivedList.innerHTML = "";
     }
 
-    let item = document.getElementById(
-        "receiving-" + currentFile.id
+    const item = document.createElement("div");
+    item.className = "file-item";
+    item.id = "receiving-" + message.id;
+
+    const icon = document.createElement("div");
+    icon.className = "file-icon";
+    icon.textContent = "📄";
+
+    const info = document.createElement("div");
+    info.className = "file-info";
+
+    const name = document.createElement("div");
+    name.className = "file-name";
+    name.textContent = message.name;
+
+    const size = document.createElement("div");
+    size.className = "file-size";
+    size.textContent = formatSize(message.size);
+
+    const status = document.createElement("div");
+    status.className = "received-status";
+    status.id = "receive-status-" + message.id;
+    status.textContent = "等待浏览器建立下载连接...";
+
+    info.appendChild(name);
+    info.appendChild(size);
+    info.appendChild(status);
+
+    item.appendChild(icon);
+    item.appendChild(info);
+
+    receivedList.appendChild(item);
+}
+
+
+function updateFileStatus(fileId, text) {
+
+    const status = document.getElementById(
+        "receive-status-" + fileId
     );
 
-    if (!item) {
-
-        item = document.createElement("div");
-        item.className = "file-item";
-        item.id = "receiving-" + currentFile.id;
-
-        const icon = document.createElement("div");
-        icon.className = "file-icon";
-        icon.textContent = "📄";
-
-        const info = document.createElement("div");
-        info.className = "file-info";
-
-        const name = document.createElement("div");
-        name.className = "file-name";
-        name.textContent = currentFile.name;
-
-        const size = document.createElement("div");
-        size.className = "file-size";
-        size.textContent = "正在接收...";
-
-        const bar = document.createElement("div");
-        bar.className = "received-progress";
-
-        const inner = document.createElement("div");
-        inner.className = "received-progress-inner";
-        inner.id = "receive-progress-" + currentFile.id;
-
-        bar.appendChild(inner);
-
-        info.appendChild(name);
-        info.appendChild(size);
-        info.appendChild(bar);
-
-        item.appendChild(icon);
-        item.appendChild(info);
-
-        if (
-            receivedList.children.length === 1 &&
-            receivedList.querySelector(".empty")
-        ) {
-            receivedList.innerHTML = "";
-        }
-
-        receivedList.appendChild(item);
+    if (status) {
+        status.textContent = text;
     }
 }
 
 
-// 更新手机接收进度
-function updateReceivedProgress() {
-
-    if (!currentFile) {
-        return;
-    }
-
-    const inner = document.getElementById(
-        "receive-progress-" + currentFile.id
-    );
-
-    if (inner) {
-
-        const percent = currentFile.size
-            ? Math.floor(
-                currentFile.received * 100 / currentFile.size
-            )
-            : 100;
-
-        inner.style.width = percent + "%";
-    }
-}
-
-
-// 渲染已经接收完成的文件
-function renderReceivedFiles() {
-
-    if (receivedFiles.length === 0) {
-        return;
-    }
-
-    receivedFiles.forEach(file => {
-
-        const oldItem = document.getElementById(
-            "receiving-" + file.id
-        );
-
-        if (oldItem) {
-
-            const info = oldItem.querySelector(".file-info");
-
-            info.innerHTML = "";
-
-            const name = document.createElement("div");
-            name.className = "file-name";
-            name.textContent = file.name;
-
-            const size = document.createElement("div");
-            size.className = "file-size";
-            size.textContent = formatSize(file.size);
-
-            const status = document.createElement("div");
-            status.className = "received-status";
-            status.textContent = "已接收";
-
-            info.appendChild(name);
-            info.appendChild(size);
-            info.appendChild(status);
-
-        } else {
-
-            const exists = document.getElementById(
-                "received-" + file.id
-            );
-
-            if (exists) {
-                return;
-            }
-
-            const item = document.createElement("div");
-            item.className = "file-item";
-            item.id = "received-" + file.id;
-
-            const icon = document.createElement("div");
-            icon.className = "file-icon";
-            icon.textContent = "📄";
-
-            const info = document.createElement("div");
-            info.className = "file-info";
-
-            const name = document.createElement("div");
-            name.className = "file-name";
-            name.textContent = file.name;
-
-            const size = document.createElement("div");
-            size.className = "file-size";
-            size.textContent = formatSize(file.size);
-
-            const status = document.createElement("div");
-            status.className = "received-status";
-            status.textContent = "已接收";
-
-            info.appendChild(name);
-            info.appendChild(size);
-            info.appendChild(status);
-
-            item.appendChild(icon);
-            item.appendChild(info);
-
-            receivedList.appendChild(item);
-        }
-    });
-}
-
-
-// 手机上传文件到电脑
 fileInput.addEventListener("change", async function() {
 
     const files = Array.from(fileInput.files);
@@ -1486,7 +1524,6 @@ fileInput.addEventListener("change", async function() {
     }
 
     fileInput.value = "";
-    loadFiles();
 });
 
 
@@ -1513,7 +1550,7 @@ function uploadFile(file) {
 
                 uploadStatus.textContent =
                     "正在上传：" + file.name +
-                    "  " + formatSize(event.loaded) +
+                    "  "  + formatSize(event.loaded) +
                     " / " + formatSize(event.total);
             }
         };
@@ -1561,82 +1598,7 @@ function uploadFile(file) {
 }
 
 
-// 原有电脑共享文件列表及下载按钮
-async function loadFiles() {
-
-    try {
-
-        const response = await fetch(
-            "/api/files?token=" + encodeURIComponent(TOKEN),
-            { cache: "no-store" }
-        );
-
-        if (!response.ok) {
-            throw new Error("获取文件列表失败");
-        }
-
-        const files = await response.json();
-
-        fileList.innerHTML = "";
-
-        if (files.length === 0) {
-
-            fileList.innerHTML =
-                '<div class="empty">电脑暂未添加共享文件</div>';
-
-            return;
-        }
-
-        files.forEach(file => {
-
-            const item = document.createElement("div");
-            item.className = "file-item";
-
-            const icon = document.createElement("div");
-            icon.className = "file-icon";
-            icon.textContent = "📄";
-
-            const info = document.createElement("div");
-            info.className = "file-info";
-
-            const name = document.createElement("div");
-            name.className = "file-name";
-            name.textContent = file.name;
-
-            const size = document.createElement("div");
-            size.className = "file-size";
-            size.textContent = formatSize(file.size);
-
-            info.appendChild(name);
-            info.appendChild(size);
-
-            const link = document.createElement("a");
-            link.className = "download";
-            link.textContent = "下载";
-
-            link.href =
-                "/download/" + encodeURIComponent(file.id) +
-                "?token=" + encodeURIComponent(TOKEN);
-
-            item.appendChild(icon);
-            item.appendChild(info);
-            item.appendChild(link);
-
-            fileList.appendChild(item);
-        });
-
-    } catch (error) {
-
-        fileList.innerHTML =
-            '<div class="empty">文件列表加载失败，请刷新重试</div>';
-    }
-}
-
-
 connectReceiver();
-loadFiles();
-
-setInterval(loadFiles, 10000);
 </script>
 
 </body>
@@ -1644,13 +1606,91 @@ setInterval(loadFiles, 10000);
 """
 
 
-class SharedFileCard(QFrame):
-    """单个共享文件网格卡片"""
+class RoundedProgressBar(QProgressBar):
+    """自定义圆角进度条"""
 
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.setRange(0, 100)
+        self.setValue(0)
+        self.setFormat("%p%")
+        self.setFixedHeight(16)
+        self.setSizePolicy(
+            QSizePolicy.Expanding,
+            QSizePolicy.Fixed
+        )
+
+        self.chunk_color = "#cbd5e1"
+        self.text_color = "#475569"
+        self.setTextVisible(True)
+
+    def set_progress_style(self, chunk_color, text_color="#475569"):
+        self.chunk_color = chunk_color
+        self.text_color = text_color
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+
+        rect = QRectF(self.rect()).adjusted(
+            0.5,
+            0.5,
+            -0.5,
+            -0.5
+        )
+
+        radius = rect.height() / 2
+
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#e8edf3"))
+        painter.drawRoundedRect(rect, radius, radius)
+
+        value = self.value()
+        minimum = self.minimum()
+        maximum = self.maximum()
+
+        if maximum > minimum and value > minimum:
+            percent = (value - minimum) / (maximum - minimum)
+            fill_width = rect.width() * percent
+
+            painter.save()
+
+            clip_path = QPainterPath()
+            clip_path.addRoundedRect(rect, radius, radius)
+
+            painter.setClipPath(clip_path)
+            painter.setBrush(QColor(self.chunk_color))
+
+            painter.drawRect(
+                QRectF(
+                    rect.left(),
+                    rect.top(),
+                    fill_width,
+                    rect.height()
+                )
+            )
+
+            painter.restore()
+
+        if self.isTextVisible():
+            painter.setPen(QColor(self.text_color))
+            painter.drawText(
+                self.rect(),
+                Qt.AlignCenter,
+                self.text()
+            )
+
+        painter.end()
+
+
+class SharedFileCard(QFrame):
     clicked = Signal(str)
 
     def __init__(self, file_id: str, file_name: str, size_text: str, parent=None):
         super().__init__(parent)
+
         self.file_id = file_id
         self.selected = False
 
@@ -1662,7 +1702,6 @@ class SharedFileCard(QFrame):
         layout.setContentsMargins(10, 5, 10, 7)
         layout.setSpacing(4)
 
-        # 第一行：文件名置于左上顶部
         self.name_label = QLabel(f"📄  {file_name}")
         self.name_label.setToolTip(file_name)
         self.name_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
@@ -1678,10 +1717,10 @@ class SharedFileCard(QFrame):
                 margin-top: 0px;
             }
         """)
+
         layout.addWidget(self.name_label)
         layout.addStretch(1)
 
-        # 第二行：文件大小（带图标）与进度条按 50% : 50% 比例设置
         bottom_layout = QHBoxLayout()
         bottom_layout.setContentsMargins(0, 0, 0, 0)
         bottom_layout.setSpacing(8)
@@ -1720,31 +1759,8 @@ class SharedFileCard(QFrame):
         size_layout.addWidget(size_icon)
         size_layout.addWidget(self.size_label, 1)
 
-        self.progress_bar = QProgressBar()
-        self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(0)
-        self.progress_bar.setFormat("%p%")
-        self.progress_bar.setFixedHeight(12)
-        self.progress_bar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.progress_bar.setStyleSheet("""
-            QProgressBar {
-                height: 12px;
-                min-height: 12px;
-                max-height: 12px;
-                border: none;
-                border-radius: 6px;
-                background-color: #e8edf3;
-                text-align: center;
-                font-size: 9px;
-                color: #475569;
-            }
-
-            QProgressBar::chunk {
-                border: none;
-                border-radius: 6px;
-                background-color: #cbd5e1;
-            }
-        """)
+        self.progress_bar = RoundedProgressBar()
+        self.progress_bar.set_progress_style("#cbd5e1", "#475569")
 
         bottom_layout.addWidget(size_box, 1)
         bottom_layout.addWidget(self.progress_bar, 1)
@@ -1781,6 +1797,7 @@ class SharedFileCard(QFrame):
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             self.clicked.emit(self.file_id)
+
         super().mousePressEvent(event)
 
 
@@ -1817,7 +1834,6 @@ class FileTransferPage(QWidget):
         self.setup_ui()
 
     def setup_ui(self):
-
         self.setStyleSheet("""
             QWidget {
                 background-color: transparent;
@@ -1897,7 +1913,6 @@ class FileTransferPage(QWidget):
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(12)
 
-        # 手机访问区域
         access_card = QFrame()
         access_card.setObjectName("card")
 
@@ -1905,7 +1920,6 @@ class FileTransferPage(QWidget):
         access_layout.setContentsMargins(18, 16, 18, 16)
         access_layout.setSpacing(18)
 
-        # 左侧二维码：保持正方形
         qr_layout = QVBoxLayout()
         qr_layout.setContentsMargins(0, 0, 0, 0)
 
@@ -1920,10 +1934,8 @@ class FileTransferPage(QWidget):
         """)
 
         qr_layout.addWidget(self.qr_label)
-
         access_layout.addLayout(qr_layout)
 
-        # 右侧内容：高度与二维码一致，间距均匀分配
         address_layout = QVBoxLayout()
         address_layout.setContentsMargins(0, 0, 0, 0)
         address_layout.setSpacing(0)
@@ -1962,20 +1974,15 @@ class FileTransferPage(QWidget):
 
         address_layout.addWidget(access_title)
         address_layout.addStretch(1)
-
         address_layout.addWidget(self.server_status)
         address_layout.addStretch(1)
-
         address_layout.addWidget(self.address_input)
         address_layout.addStretch(1)
-
         address_layout.addLayout(address_button_layout)
 
         access_layout.addLayout(address_layout, 1)
-
         main_layout.addWidget(access_card)
 
-        # 电脑共享文件区域
         shared_card = QFrame()
         shared_card.setObjectName("card")
         shared_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -2010,9 +2017,11 @@ class FileTransferPage(QWidget):
 
         shared_layout.addLayout(shared_title_layout)
 
-        # 三列网格容器 + 滑动区域（可见三行，超出允许垂直滑动）
         self.grid_container = QWidget()
-        self.grid_container.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.grid_container.setSizePolicy(
+            QSizePolicy.Expanding,
+            QSizePolicy.Preferred
+        )
 
         self.grid_layout = QGridLayout(self.grid_container)
         self.grid_layout.setContentsMargins(0, 0, 0, 0)
@@ -2029,7 +2038,6 @@ class FileTransferPage(QWidget):
         self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
 
-        # 直接设置竖向滚动条样式，确保滑块圆角生效
         self.scroll_area.verticalScrollBar().setStyleSheet("""
             QScrollBar:vertical {
                 width: 10px;
@@ -2073,22 +2081,25 @@ class FileTransferPage(QWidget):
                 + (VISIBLE_GRID_ROWS - 1) * GRID_ROW_SPACING
                 + 4
         )
+
         self.scroll_area.setMinimumHeight(visible_height)
-        self.scroll_area.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.scroll_area.setSizePolicy(
+            QSizePolicy.Expanding,
+            QSizePolicy.Expanding
+        )
 
         self.scroll_area.verticalScrollBar().rangeChanged.connect(
             self.update_scrollbar_spacing
         )
+
         self.update_scrollbar_spacing(
             self.scroll_area.verticalScrollBar().minimum(),
             self.scroll_area.verticalScrollBar().maximum()
         )
 
         shared_layout.addWidget(self.scroll_area, 1)
-
         main_layout.addWidget(shared_card, 1)
 
-        # 接收目录
         directory_card = QFrame()
         directory_card.setObjectName("card")
 
@@ -2125,54 +2136,21 @@ class FileTransferPage(QWidget):
 
         main_layout.addWidget(directory_card)
 
-        # 传输进度
-        progress_card = QFrame()
-        progress_card.setObjectName("card")
+        # 已移除最下方的传输状态区域
 
-        progress_layout = QVBoxLayout(progress_card)
-        progress_layout.setContentsMargins(18, 16, 18, 16)
-        progress_layout.setSpacing(10)
-
-        progress_title = QLabel("传输状态")
-        progress_title.setStyleSheet(
-            "font-size: 15px; font-weight: bold;"
-        )
-
-        self.progress_label = QLabel("等待传输")
-        self.progress_label.setStyleSheet("color: #64748b;")
-
-        self.progress_bar = QProgressBar()
-        self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(0)
-
-        self.result_label = QLabel("")
-        self.result_label.setStyleSheet("color: #64748b;")
-
-        progress_layout.addWidget(progress_title)
-        progress_layout.addWidget(self.progress_label)
-        progress_layout.addWidget(self.progress_bar)
-        progress_layout.addWidget(self.result_label)
-
-        main_layout.addWidget(progress_card)
-
-    # 出现垂直滚动条时在滚动条左侧增加间距，无滚动条时不占额外宽度
     def update_scrollbar_spacing(self, _min_val: int, max_val: int):
-
         if not self.grid_layout:
             return
 
         right_spacing = 10 if max_val > 0 else 0
         self.grid_layout.setContentsMargins(0, 0, right_spacing, 0)
 
-    # 启动 HTTP 服务
     def start_server(self):
-
         if self.transfer_server:
             return
 
         try:
             server = FileTransferServer(self.save_directory)
-
             server.set_shared_files(self.shared_files)
 
             server.signals.upload_progress.connect(
@@ -2214,7 +2192,6 @@ class FileTransferPage(QWidget):
             self.generate_qr_code(server.address)
 
         except Exception as e:
-
             self.transfer_server = None
 
             QMessageBox.warning(
@@ -2223,9 +2200,7 @@ class FileTransferPage(QWidget):
                 f"无法启动文件传输服务：\n{e}"
             )
 
-    # 停止 HTTP 服务
     def stop_server(self):
-
         if not self.transfer_server:
             return
 
@@ -2244,8 +2219,6 @@ class FileTransferPage(QWidget):
         self.stop_button.setEnabled(False)
         self.send_button.setEnabled(False)
 
-        self.progress_label.setText("等待传输")
-
         for file_id in self.transfer_progress:
             self.transfer_progress[file_id] = {
                 "current": 0,
@@ -2255,9 +2228,7 @@ class FileTransferPage(QWidget):
 
         self.refresh_shared_list()
 
-    # 生成二维码
     def generate_qr_code(self, address):
-
         try:
             import io
             import qrcode
@@ -2280,18 +2251,13 @@ class FileTransferPage(QWidget):
             )
 
         except ImportError:
-
             self.qr_label.setText(
                 "请安装二维码库\npip install \"qrcode[pil]\""
             )
-
         except (OSError, ValueError, TypeError):
-
             self.qr_label.setText("二维码生成失败")
 
-    # 复制访问地址
     def copy_address(self):
-
         address = self.address_input.text().strip()
 
         if not address:
@@ -2306,11 +2272,7 @@ class FileTransferPage(QWidget):
 
         QApplication.clipboard().setText(address)
 
-        self.result_label.setText("手机访问地址已复制")
-
-    # 添加电脑共享文件
     def add_shared_files(self):
-
         files, _ = QFileDialog.getOpenFileNames(
             self,
             "选择要共享给手机的文件",
@@ -2322,16 +2284,12 @@ class FileTransferPage(QWidget):
             return
 
         for file in files:
-
             path = Path(file).resolve()
 
             if not path.is_file():
                 continue
 
-            if any(
-                    existing == path
-                    for existing in self.shared_files.values()
-            ):
+            if any(existing == path for existing in self.shared_files.values()):
                 continue
 
             file_id = uuid.uuid4().hex
@@ -2346,18 +2304,17 @@ class FileTransferPage(QWidget):
         self.refresh_shared_list()
         self.update_server_shared_files()
 
-    # 选中单个文件卡片
     def on_file_card_clicked(self, file_id: str):
-
         self.selected_file_id = file_id
 
         for cid, card in self.file_cards.items():
             card.set_selected(cid == file_id)
 
-    # 移除共享文件
     def remove_shared_file(self):
-
-        if not self.selected_file_id or self.selected_file_id not in self.shared_files:
+        if (
+                not self.selected_file_id
+                or self.selected_file_id not in self.shared_files
+        ):
             QMessageBox.information(
                 self,
                 "提示",
@@ -2374,15 +2331,14 @@ class FileTransferPage(QWidget):
         self.refresh_shared_list()
         self.update_server_shared_files()
 
-    # 更新电脑共享文件网格（支持超出三行滑动）
     def refresh_shared_list(self):
-
         if not self.grid_layout:
             return
 
         while self.grid_layout.count():
             item = self.grid_layout.takeAt(0)
             widget = item.widget()
+
             if widget is not None:
                 widget.deleteLater()
 
@@ -2393,6 +2349,7 @@ class FileTransferPage(QWidget):
             self.selected_file_id = None
 
         items = list(self.shared_files.items())
+
         total_rows = max(
             VISIBLE_GRID_ROWS,
             (len(items) + GRID_COLUMNS - 1) // GRID_COLUMNS
@@ -2408,7 +2365,6 @@ class FileTransferPage(QWidget):
             try:
                 file_size = path.stat().st_size
                 size_text = format_size(file_size)
-
             except OSError:
                 size_text = "文件不可用"
 
@@ -2418,19 +2374,19 @@ class FileTransferPage(QWidget):
                 size_text,
                 self.grid_container
             )
+
             card.set_selected(file_id == self.selected_file_id)
             card.clicked.connect(self.on_file_card_clicked)
 
             self.grid_layout.addWidget(card, row, col)
+
             self.file_cards[file_id] = card
             self.progress_widgets[file_id] = card.progress_bar
 
             if file_id in self.transfer_progress:
                 self.apply_progress_state(file_id)
 
-    # 更新单个文件的进度条状态
     def apply_progress_state(self, file_id):
-
         progress_bar = self.progress_widgets.get(file_id)
 
         if not progress_bar:
@@ -2453,106 +2409,25 @@ class FileTransferPage(QWidget):
         progress_bar.setValue(percent)
 
         if status == "success":
-
             progress_bar.setValue(100)
-
-            progress_bar.setStyleSheet("""
-                QProgressBar {
-                    height: 12px;
-                    min-height: 12px;
-                    max-height: 12px;
-                    border: none;
-                    border-radius: 6px;
-                    background-color: #e8edf3;
-                    text-align: center;
-                    font-size: 9px;
-                    color: #ffffff;
-                }
-
-                QProgressBar::chunk {
-                    border: none;
-                    border-radius: 6px;
-                    background-color: #16a34a;
-                }
-            """)
+            progress_bar.set_progress_style("#16a34a", "#ffffff")
 
         elif status == "failed":
-
-            progress_bar.setStyleSheet("""
-                QProgressBar {
-                    height: 12px;
-                    min-height: 12px;
-                    max-height: 12px;
-                    border: none;
-                    border-radius: 6px;
-                    background-color: #e8edf3;
-                    text-align: center;
-                    font-size: 9px;
-                    color: #475569;
-                }
-
-                QProgressBar::chunk {
-                    border: none;
-                    border-radius: 6px;
-                    background-color: #dc2626;
-                }
-            """)
+            progress_bar.set_progress_style("#dc2626", "#ffffff")
 
         elif status == "sending":
-
-            progress_bar.setStyleSheet("""
-                QProgressBar {
-                    height: 12px;
-                    min-height: 12px;
-                    max-height: 12px;
-                    border: none;
-                    border-radius: 6px;
-                    background-color: #e8edf3;
-                    text-align: center;
-                    font-size: 9px;
-                    color: #475569;
-                }
-
-                QProgressBar::chunk {
-                    border: none;
-                    border-radius: 6px;
-                    background-color: #2563eb;
-                }
-            """)
+            progress_bar.set_progress_style("#2563eb", "#ffffff")
 
         else:
+            progress_bar.set_progress_style("#cbd5e1", "#475569")
 
-            progress_bar.setStyleSheet("""
-                QProgressBar {
-                    height: 12px;
-                    min-height: 12px;
-                    max-height: 12px;
-                    border: none;
-                    border-radius: 6px;
-                    background-color: #e8edf3;
-                    text-align: center;
-                    font-size: 9px;
-                    color: #475569;
-                }
-
-                QProgressBar::chunk {
-                    border: none;
-                    border-radius: 6px;
-                    background-color: #cbd5e1;
-                }
-            """)
-
-    # 同步共享文件到 HTTP 服务
     def update_server_shared_files(self):
-
         if self.transfer_server:
             self.transfer_server.set_shared_files(
                 self.shared_files
             )
 
-    # 电脑端开始发送文件
     def start_transfer(self):
-
         if not self.transfer_server:
             QMessageBox.information(
                 self,
@@ -2583,19 +2458,14 @@ class FileTransferPage(QWidget):
             self.transfer_progress[file_id] = {
                 "current": 0,
                 "total": 0,
-                "status": "sending"
+                "status": "waiting"
             }
 
             self.apply_progress_state(file_id)
 
-        self.progress_label.setText("正在向手机发送文件...")
-        self.result_label.setText(message)
-
         self.send_button.setEnabled(False)
 
-    # 更新电脑发送进度
     def update_send_progress(self, file_id, current, total):
-
         if file_id not in self.shared_files:
             return
 
@@ -2607,22 +2477,7 @@ class FileTransferPage(QWidget):
 
         self.apply_progress_state(file_id)
 
-        path = self.shared_files[file_id]
-
-        percent = (
-            int(current * 100 / total)
-            if total > 0 else 100
-        )
-
-        self.progress_label.setText(
-            f"正在发送：{path.name}  "
-            f"{percent}%  "
-            f"{format_size(current)} / {format_size(total)}"
-        )
-
-    # 单个文件发送完成
     def handle_send_finished(self, file_id, success, message):
-
         if file_id not in self.shared_files:
             return
 
@@ -2632,15 +2487,12 @@ class FileTransferPage(QWidget):
         total = state.get("total", 0)
 
         if success:
-
             self.transfer_progress[file_id] = {
                 "current": total,
                 "total": total,
                 "status": "success"
             }
-
         else:
-
             self.transfer_progress[file_id] = {
                 "current": current,
                 "total": total,
@@ -2649,49 +2501,18 @@ class FileTransferPage(QWidget):
 
         self.apply_progress_state(file_id)
 
-    # 全部文件发送结束
     def handle_transfer_finished(self, success, message):
-
-        self.progress_label.setText(
-            "文件发送完成" if success else "文件发送结束"
-        )
-
-        self.result_label.setText(message)
-
         self.send_button.setEnabled(
             self.transfer_server is not None
         )
 
-    # 更新手机上传进度
     def update_upload_progress(self, filename, current, total):
+        pass
 
-        percent = int(current * 100 / total) if total else 100
-
-        self.progress_bar.setValue(percent)
-
-        self.progress_label.setText(
-            f"手机正在上传：{filename}  "
-            f"{format_size(current)} / {format_size(total)}"
-        )
-
-    # 手机上传完成
     def handle_upload_finished(self, filename, success, message):
+        pass
 
-        self.result_label.setText(message)
-
-        if success:
-            self.progress_bar.setValue(100)
-            self.progress_label.setText(
-                f"手机上传完成：{filename}"
-            )
-        else:
-            self.progress_label.setText(
-                f"手机上传失败：{filename}"
-            )
-
-    # 选择手机文件接收目录
     def select_save_directory(self):
-
         directory = QFileDialog.getExistingDirectory(
             self,
             "选择手机文件接收目录",
@@ -2707,9 +2528,7 @@ class FileTransferPage(QWidget):
         if self.transfer_server:
             self.transfer_server.save_directory = Path(directory)
 
-    # 打开手机文件接收目录
     def open_save_directory(self):
-
         directory = Path(self.save_directory)
 
         try:
@@ -2726,9 +2545,6 @@ class FileTransferPage(QWidget):
                 f"无法打开接收目录：\n{e}"
             )
 
-    # 页面销毁时关闭服务
     def closeEvent(self, event):
-
         self.stop_server()
-
         super().closeEvent(event)
