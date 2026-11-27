@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
-from PySide6.QtCore import Qt, QObject, Signal, QUrl, QRectF
+from PySide6.QtCore import Qt, QObject, Signal, QUrl, QRectF, QTimer
 from PySide6.QtGui import QPixmap, QDesktopServices, QPainter, QColor, QPainterPath
 from PySide6.QtWidgets import (
     QWidget,
@@ -158,10 +158,8 @@ class WebSocketClient:
         self.closed = False
 
     def send_frame(self, opcode: int, data: bytes | str = b"") -> None:
-        if isinstance(data, str):
-            data = data.encode("utf-8")
-
-        length = len(data)
+        raw = data.encode("utf-8") if isinstance(data, str) else data
+        length = len(raw)
 
         if length < 126:
             header = bytes([0x80 | opcode, length])
@@ -173,7 +171,7 @@ class WebSocketClient:
         with self.send_lock:
             if self.closed:
                 raise ConnectionError("手机连接已断开")
-            self.connection.sendall(header + data)
+            self.connection.sendall(header + raw)
 
     def send_text(self, data: Any) -> None:
         self.send_frame(0x1, json.dumps(data, ensure_ascii=False))
@@ -226,6 +224,14 @@ class FileTransferServer:
 
         self.local_ip = get_local_ip()
         self.address = f"http://{self.local_ip}:{TRANSFER_PORT}/?token={self.token}"
+
+    def get_save_directory(self) -> Path:
+        with self.lock:
+            return self.save_directory
+
+    def set_save_directory(self, directory: str | Path) -> None:
+        with self.lock:
+            self.save_directory = Path(directory)
 
     def start(self) -> None:
         self.stop_event.clear()
@@ -580,8 +586,9 @@ class FileTransferServer:
                     return
 
                 accept_source = websocket_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+                # RFC 6455 WebSocket 握手规范要求使用 SHA-1 计算 Sec-WebSocket-Accept
                 accept_value = base64.b64encode(
-                    hashlib.sha1(accept_source.encode("ascii")).digest()
+                    hashlib.sha1(accept_source.encode("ascii"), usedforsecurity=True).digest()  # nosec B324
                 ).decode("ascii")
 
                 response = (
@@ -645,7 +652,7 @@ class FileTransferServer:
 
                     if opcode == 0x8:
                         break
-                    elif opcode == 0x9:
+                    if opcode == 0x9:
                         client.send_pong(payload)
                     elif opcode == 0xA:
                         continue
@@ -662,6 +669,9 @@ class FileTransferServer:
                 except (ValueError, UnicodeDecodeError):
                     return
 
+                if not isinstance(message, dict):
+                    return
+
                 msg_type = message.get("type")
                 if msg_type == "ping":
                     try:
@@ -674,7 +684,7 @@ class FileTransferServer:
                     return
 
                 download_id = message.get("download_id", "")
-                if not download_id:
+                if not isinstance(download_id, str) or not download_id:
                     return
 
                 with transfer_server.download_lock:
@@ -685,8 +695,8 @@ class FileTransferServer:
                     task["success"] = False
                     task["status"] = "failed"
                     task["message"] = (
-                        "微信内置浏览器无法可靠自动下载，"
-                        "请通过右上角菜单选择「在浏览器打开」后重新传输"
+                        "手机端当前为微信内置浏览器，不支持自动下载；"
+                        "请在系统浏览器打开页面后重新点击「开始传输」"
                     )
 
                 task["event"].set()
@@ -731,8 +741,9 @@ class FileTransferServer:
                     if file_size > MAX_FILE_SIZE:
                         raise ValueError("文件超过 10GB，暂不接收")
 
-                    transfer_server.save_directory.mkdir(parents=True, exist_ok=True)
-                    target = unique_path(transfer_server.save_directory, filename)
+                    save_dir = transfer_server.get_save_directory()
+                    save_dir.mkdir(parents=True, exist_ok=True)
+                    target = unique_path(save_dir, filename)
                     temp_path = target.with_name(
                         f"{target.name}.{uuid.uuid4().hex}.part"
                     )
@@ -775,7 +786,7 @@ class FileTransferServer:
                     )
                     self.send_json(200, {"success": True, "message": "上传成功"})
 
-                except Exception as e:
+                except (OSError, ValueError, ConnectionError) as e:
                     if temp_path and temp_path.exists():
                         try:
                             temp_path.unlink()
@@ -853,12 +864,18 @@ class FileTransferServer:
                 self.transfer_running = False
             return False, "请先添加要发送的文件"
 
-        thread = threading.Thread(
-            target=self.send_files_to_mobile,
-            args=(files,),
-            daemon=True
-        )
-        thread.start()
+        try:
+            thread = threading.Thread(
+                target=self.send_files_to_mobile,
+                args=(files,),
+                daemon=True
+            )
+            thread.start()
+        except (OSError, RuntimeError) as e:
+            with self.transfer_lock:
+                self.transfer_running = False
+            return False, f"启动发送线程失败：{e}"
+
         return True, "已开始向手机发送文件"
 
     def send_files_to_mobile(self, files: list[tuple[str, Path]]) -> None:
@@ -951,11 +968,10 @@ class FileTransferServer:
                     self.signals.send_finished.emit(file_id, True, "发送完成")
                     success_count += 1
 
-                    # 可中断的短间隔，防止多文件连续触发下载被手机浏览器拦截
                     if self.stop_event.wait(timeout=0.25):
                         break
 
-                except Exception as e:
+                except (OSError, RuntimeError, TimeoutError, ValueError) as e:
                     err_msg = "服务已停止" if self.stop_event.is_set() else str(e)
                     self.signals.send_finished.emit(file_id, False, err_msg)
                     failed_count += 1
@@ -983,7 +999,7 @@ class FileTransferServer:
             else:
                 self.signals.transfer_finished.emit(False, "服务已停止，传输已中断")
 
-        except Exception as e:
+        except (OSError, RuntimeError, ValueError) as e:
             self.signals.transfer_finished.emit(False, f"传输失败：{e}")
 
         finally:
@@ -996,7 +1012,6 @@ class FileTransferServer:
         with self.transfer_lock:
             self.transfer_running = False
 
-        # 先向手机发送明确停止通知，再关闭 WebSocket 连接
         with self.mobile_client_lock:
             client = self.mobile_client
             self.mobile_client = None
@@ -1266,6 +1281,31 @@ MOBILE_HTML = r"""
             font-size: 13px;
             line-height: 1.8;
         }
+
+        .copy-link-btn {
+            margin-top: 8px;
+            padding: 6px 12px;
+            border: 1px solid #fdba74;
+            border-radius: 6px;
+            background: #ffffff;
+            color: #c2410c;
+            font-size: 12px;
+            cursor: pointer;
+        }
+
+        .copy-link-hint {
+            margin-left: 8px;
+            font-size: 12px;
+            color: #9a3412;
+        }
+
+        .manual-link {
+            display: none;
+            margin-top: 6px;
+            font-size: 12px;
+            color: #2563eb;
+            text-decoration: underline;
+        }
     </style>
 </head>
 
@@ -1286,8 +1326,9 @@ MOBILE_HTML = r"""
     <div class="wechat-warning" id="wechatWarning">
         <strong>当前正在使用微信内置浏览器</strong><br>
         微信内置浏览器无法可靠地自动下载文件。<br>
-        请点击微信右上角「…」，选择「在浏览器打开」。<br>
-        在系统浏览器打开后，电脑端点击「开始传输」，手机即可自动下载，无需再次操作。
+        请点击微信右上角「…」，选择「在浏览器打开」；若无法直接跳转，可复制下方链接到系统浏览器打开：<br>
+        <button type="button" class="copy-link-btn" id="copyPageUrlBtn">复制当前访问链接</button>
+        <span class="copy-link-hint" id="copyUrlHint"></span>
     </div>
 
     <div class="card">
@@ -1343,6 +1384,8 @@ const receivedList = document.getElementById("receivedList");
 const connectionDot = document.getElementById("connectionDot");
 const connectionStatus = document.getElementById("connectionStatus");
 const wechatWarning = document.getElementById("wechatWarning");
+const copyPageUrlBtn = document.getElementById("copyPageUrlBtn");
+const copyUrlHint = document.getElementById("copyUrlHint");
 
 const IS_WECHAT = /MicroMessenger/i.test(navigator.userAgent);
 
@@ -1355,8 +1398,40 @@ let serverStopped = false;
 
 const receiveTasks = new Map();
 
+
+function fallbackCopyText(text) {
+    const input = document.createElement("textarea");
+    input.value = text;
+    input.style.position = "fixed";
+    input.style.opacity = "0";
+    document.body.appendChild(input);
+    input.select();
+    try {
+        document.execCommand("copy");
+        copyUrlHint.textContent = "已复制";
+    } catch (e) {
+        copyUrlHint.textContent = "请长按地址栏复制";
+    }
+    document.body.removeChild(input);
+}
+
+
 if (IS_WECHAT) {
     wechatWarning.style.display = "block";
+    if (copyPageUrlBtn) {
+        copyPageUrlBtn.addEventListener("click", function() {
+            const fullUrl = location.href;
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(fullUrl).then(function() {
+                    copyUrlHint.textContent = "已复制";
+                }).catch(function() {
+                    fallbackCopyText(fullUrl);
+                });
+            } else {
+                fallbackCopyText(fullUrl);
+            }
+        });
+    }
 }
 
 
@@ -1490,8 +1565,8 @@ function connectReceiver() {
         startHeartbeat(ws, generation);
         setConnectionStatus(
             IS_WECHAT
-                ? "已连接电脑，请在系统浏览器中接收文件"
-                : "已连接电脑，等待接收文件",
+                ? "已连接电脑 🟢 请在系统浏览器中接收文件"
+                : "已连接电脑 🟢 等待接收文件",
             "connected"
         );
     };
@@ -1518,7 +1593,7 @@ function connectReceiver() {
         if (websocket !== ws || generation !== socketGeneration || serverStopped) {
             return;
         }
-        setConnectionStatus("连接波动，准备重连...", "connecting");
+        setConnectionStatus("连接波动 🟠 准备重连", "connecting");
     };
 
     ws.onclose = function() {
@@ -1626,11 +1701,18 @@ function createReceiveTask(message) {
     const total = Number(message.size || message.total || 0);
     receivedSize.textContent = formatSize(0) + " / " + formatSize(total);
 
+    const manualLink = document.createElement("a");
+    manualLink.className = "manual-link";
+    manualLink.href = message.download_url || "#";
+    manualLink.download = message.name || "未知文件";
+    manualLink.textContent = "手动下载该文件";
+
     info.appendChild(name);
     info.appendChild(size);
     info.appendChild(status);
     info.appendChild(receiveProgress);
     info.appendChild(receivedSize);
+    info.appendChild(manualLink);
 
     item.appendChild(icon);
     item.appendChild(info);
@@ -1648,6 +1730,7 @@ function createReceiveTask(message) {
         statusElement: status,
         progressElement: inner,
         sizeElement: receivedSize,
+        manualLinkElement: manualLink,
         started: false
     };
 
@@ -1689,12 +1772,20 @@ function updateReceiveStatus(task, status, message) {
 
     task.statusElement.textContent = text;
 
+    if (task.downloadUrl) {
+        task.manualLinkElement.href = task.downloadUrl;
+    }
+
     if (status === "success") {
         task.progressElement.style.background = "#16a34a";
+        task.manualLinkElement.style.display = "none";
     } else if (status === "failed") {
         task.progressElement.style.background = "#dc2626";
+        task.manualLinkElement.style.display =
+            (!serverStopped && !IS_WECHAT && task.downloadUrl) ? "inline-block" : "none";
     } else {
         task.progressElement.style.background = "#2563eb";
+        task.manualLinkElement.style.display = "none";
     }
 }
 
@@ -1791,14 +1882,14 @@ function handleServerMessage(message) {
         });
 
         setConnectionStatus(
-            "电脑端已停止服务，如需继续传输请重新扫码",
+            "电脑端已停止服务 🔴 如需继续传输请重新扫码",
             "stopped"
         );
         return;
     }
 
     if (message.type === "transfer_start") {
-        setConnectionStatus("电脑已开始传输，准备接收文件...", "connected");
+        setConnectionStatus("电脑已开始传输 🟢 准备接收文件", "connected");
         return;
     }
 
@@ -1837,7 +1928,7 @@ function handleServerMessage(message) {
             updateReceiveProgress(task, total, total);
             updateReceiveStatus(task, "success");
         }
-        setConnectionStatus("文件接收完成，等待下一个文件", "connected");
+        setConnectionStatus("文件接收完成 🟢 等待下一个文件", "connected");
         return;
     }
 
@@ -1870,7 +1961,7 @@ function handleServerMessage(message) {
 
 fileInput.addEventListener("change", async function() {
     if (serverStopped) {
-        uploadStatus.textContent = "电脑端已停止服务，无法上传";
+        uploadStatus.textContent = "电脑端已停止服务 🔴 无法上传";
         fileInput.value = "";
         return;
     }
@@ -1992,7 +2083,7 @@ class RoundedProgressBar(QProgressBar):
         self.text_color = text_color
         self.update()
 
-    def paintEvent(self, event) -> None:
+    def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
 
@@ -2044,7 +2135,7 @@ class SharedFileCard(QFrame):
         layout.setContentsMargins(10, 5, 10, 7)
         layout.setSpacing(4)
 
-        self.name_label = QLabel(f"📄  {file_name}")
+        self.name_label = QLabel(f"📄 {file_name}")
         self.name_label.setToolTip(file_name)
         self.name_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         self.name_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
@@ -2075,7 +2166,7 @@ class SharedFileCard(QFrame):
         size_layout.setContentsMargins(0, 0, 0, 0)
         size_layout.setSpacing(4)
 
-        size_icon = QLabel("📦")
+        size_icon = QLabel("📄")
         size_icon.setStyleSheet("""
             QLabel {
                 border: none;
@@ -2506,14 +2597,20 @@ class FileTransferPage(QWidget):
 
     def _sync_control_states(self) -> None:
         running = self.transfer_server is not None
-        self.start_button.setEnabled(not running)
-        self.stop_button.setEnabled(running)
-        self.copy_button.setEnabled(running)
-        self.send_button.setEnabled(
-            running and (not self.is_transferring) and bool(self.shared_files)
-        )
+        if self.start_button:
+            self.start_button.setEnabled(not running)
+        if self.stop_button:
+            self.stop_button.setEnabled(running)
+        if self.copy_button:
+            self.copy_button.setEnabled(running)
+        if self.send_button:
+            self.send_button.setEnabled(
+                running and (not self.is_transferring) and bool(self.shared_files)
+            )
 
     def _update_server_status_text(self) -> None:
+        if not self.server_status:
+            return
         if not self.transfer_server:
             self.server_status.setText("服务已停止")
             self.server_status.setStyleSheet("color: #94a3b8;")
@@ -2531,7 +2628,8 @@ class FileTransferPage(QWidget):
         if self.transfer_server:
             return
 
-        self.start_button.setEnabled(False)
+        if self.start_button:
+            self.start_button.setEnabled(False)
         self.server_generation += 1
         gen = self.server_generation
 
@@ -2555,7 +2653,7 @@ class FileTransferPage(QWidget):
                 lambda fid, ok, msg, g=gen: self.handle_send_finished(g, fid, ok, msg)
             )
             server.signals.transfer_finished.connect(
-                lambda ok, msg, g=gen: self.handle_transfer_finished(g, ok, msg)
+                lambda _ok, _msg, g=gen: self.handle_transfer_finished(g)
             )
 
             server.start()
@@ -2571,16 +2669,18 @@ class FileTransferPage(QWidget):
                 }
             self.refresh_shared_list()
 
-            self.address_input.setText(server.address)
+            if self.address_input:
+                self.address_input.setText(server.address)
             self._update_server_status_text()
             self.generate_qr_code(server.address)
 
-        except Exception as e:
+        except (OSError, RuntimeError, ValueError) as e:
             self.transfer_server = None
             self.is_transferring = False
             self.mobile_connected = False
-            self.server_status.setText("服务启动失败")
-            self.server_status.setStyleSheet("color: #dc2626;")
+            if self.server_status:
+                self.server_status.setText("服务启动失败")
+                self.server_status.setStyleSheet("color: #dc2626;")
             QMessageBox.warning(
                 self,
                 "启动失败",
@@ -2593,24 +2693,28 @@ class FileTransferPage(QWidget):
         if not self.transfer_server:
             return
 
-        # 立即递增代数，彻底屏蔽旧服务残留队列信号
         self.server_generation += 1
         server = self.transfer_server
         self.transfer_server = None
         self.is_transferring = False
         self.mobile_connected = False
 
-        self.stop_button.setEnabled(False)
-        self.send_button.setEnabled(False)
-        self.copy_button.setEnabled(False)
+        if self.stop_button:
+            self.stop_button.setEnabled(False)
+        if self.send_button:
+            self.send_button.setEnabled(False)
+        if self.copy_button:
+            self.copy_button.setEnabled(False)
 
         server.stop()
 
-        self.address_input.clear()
+        if self.address_input:
+            self.address_input.clear()
         self._update_server_status_text()
 
-        self.qr_label.clear()
-        self.qr_label.setText("服务已停止")
+        if self.qr_label:
+            self.qr_label.clear()
+            self.qr_label.setText("服务已停止")
 
         for file_id, state in list(self.transfer_progress.items()):
             if state.get("status") in ("waiting", "sending"):
@@ -2620,9 +2724,13 @@ class FileTransferPage(QWidget):
                     "status": "failed"
                 }
 
-        if self.upload_progress_bar and self.upload_progress_bar.isVisible():
-            if self.upload_progress_bar.value() < 100:
-                self.upload_progress_bar.hide()
+        if (
+                self.upload_progress_bar
+                and self.upload_progress_bar.isVisible()
+                and self.upload_progress_bar.value() < 100
+        ):
+            self.upload_progress_bar.hide()
+            if self.upload_status_label:
                 self.upload_status_label.setText("服务已停止，未完成的接收已中断")
                 self.upload_status_label.setStyleSheet("color: #dc2626; font-size: 12px;")
 
@@ -2636,6 +2744,8 @@ class FileTransferPage(QWidget):
         self._update_server_status_text()
 
     def generate_qr_code(self, address: str) -> None:
+        if not self.qr_label:
+            return
         try:
             import io
             import qrcode
@@ -2664,20 +2774,24 @@ class FileTransferPage(QWidget):
             self.qr_label.setText("二维码生成失败")
 
     def copy_address(self) -> None:
+        if not self.address_input:
+            return
         address = self.address_input.text().strip()
         if not address:
             QMessageBox.information(self, "提示", "请先启动传输服务")
             return
         QApplication.clipboard().setText(address)
-        if self.transfer_server:
-            old_text = self.server_status.text()
+        if self.transfer_server and self.server_status:
             self.server_status.setText("访问地址已复制到剪贴板")
             self.server_status.setStyleSheet("color: #16a34a;")
-            from PySide6.QtCore import QTimer
             QTimer.singleShot(
                 1800,
                 lambda: self._update_server_status_text()
-                if self.transfer_server and self.server_status.text() == "访问地址已复制到剪贴板"
+                if (
+                        self.transfer_server
+                        and self.server_status
+                        and self.server_status.text() == "访问地址已复制到剪贴板"
+                )
                 else None
             )
 
@@ -2691,10 +2805,15 @@ class FileTransferPage(QWidget):
         if not files:
             return
 
+        added = False
         for file in files:
-            path = Path(file).resolve()
-            if not path.is_file():
+            try:
+                path = Path(file).resolve()
+                if not path.is_file():
+                    continue
+            except OSError:
                 continue
+
             if any(existing == path for existing in self.shared_files.values()):
                 continue
 
@@ -2705,10 +2824,12 @@ class FileTransferPage(QWidget):
                 "total": 0,
                 "status": "waiting"
             }
+            added = True
 
-        self.refresh_shared_list()
-        self.update_server_shared_files()
-        self._sync_control_states()
+        if added:
+            self.refresh_shared_list()
+            self.update_server_shared_files()
+            self._sync_control_states()
 
     def on_file_card_clicked(self, file_id: str) -> None:
         self.selected_file_id = file_id
@@ -2849,7 +2970,13 @@ class FileTransferPage(QWidget):
         }
         self.apply_progress_state(file_id)
 
-    def handle_send_finished(self, generation: int, file_id: str, success: bool, message: str) -> None:
+    def handle_send_finished(
+            self,
+            generation: int,
+            file_id: str,
+            success: bool,
+            _message: str
+    ) -> None:
         if generation != self.server_generation or not self.transfer_server:
             return
         if file_id not in self.shared_files:
@@ -2874,7 +3001,7 @@ class FileTransferPage(QWidget):
 
         self.apply_progress_state(file_id)
 
-    def handle_transfer_finished(self, generation: int, success: bool, message: str) -> None:
+    def handle_transfer_finished(self, generation: int) -> None:
         if generation != self.server_generation:
             return
         self.is_transferring = False
@@ -2900,7 +3027,11 @@ class FileTransferPage(QWidget):
             return
 
         if self.upload_progress_bar:
-            self.upload_progress_bar.setValue(100 if success else 0)
+            if success:
+                self.upload_progress_bar.setValue(100)
+            else:
+                self.upload_progress_bar.setValue(0)
+                self.upload_progress_bar.hide()
 
         if self.upload_status_label:
             if success:
@@ -2920,10 +3051,11 @@ class FileTransferPage(QWidget):
             return
 
         self.save_directory = directory
-        self.directory_input.setText(directory)
+        if self.directory_input:
+            self.directory_input.setText(directory)
 
         if self.transfer_server:
-            self.transfer_server.save_directory = Path(directory)
+            self.transfer_server.set_save_directory(directory)
 
     def open_save_directory(self) -> None:
         directory = Path(self.save_directory)
