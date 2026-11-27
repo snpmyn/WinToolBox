@@ -241,17 +241,21 @@ class FileTransferServer:
             allow_reuse_address = True
             daemon_threads = True
 
-        self.http_server = ReusableThreadingHTTPServer(
+        http_server = ReusableThreadingHTTPServer(
             ("0.0.0.0", TRANSFER_PORT),
             handler
         )
 
-        self.server_thread = threading.Thread(
-            target=self.http_server.serve_forever,
+        server_thread = threading.Thread(
+            target=http_server.serve_forever,
             kwargs={"poll_interval": 0.2},
             daemon=True
         )
-        self.server_thread.start()
+
+        self.http_server = http_server
+        self.server_thread = server_thread
+
+        server_thread.start()
 
     def send_mobile_message(self, message: dict[str, Any]) -> bool:
         with self.mobile_client_lock:
