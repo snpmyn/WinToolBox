@@ -6,6 +6,7 @@ import secrets
 import socket
 import struct
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -28,10 +29,11 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QLineEdit,
     QSizePolicy,
+    QApplication,
 )
 
 TRANSFER_PORT = 8765
-BUFFER_SIZE = 1024 * 256
+BUFFER_SIZE = 1024 * 512
 MAX_FILE_SIZE = 10 * 1024 * 1024 * 1024
 
 GRID_COLUMNS = 3
@@ -40,31 +42,62 @@ GRID_COL_SPACING = 12
 GRID_ROW_SPACING = 12
 GRID_ROW_HEIGHT = 76
 
-DOWNLOAD_START_TIMEOUT = 30
+DOWNLOAD_START_TIMEOUT = 25
 DOWNLOAD_TIMEOUT = 3600
+PROGRESS_NOTIFY_INTERVAL = 0.12
 
 
-def get_local_ip():
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-
+def _is_preferred_lan_ip(ip: str) -> bool:
+    if not ip or ip.startswith("127.") or ip.startswith("169.254."):
+        return False
+    parts = ip.split(".")
+    if len(parts) != 4:
+        return False
     try:
-        sock.connect(("8.8.8.8", 80))
-        return sock.getsockname()[0]
+        a, b = int(parts[0]), int(parts[1])
+    except ValueError:
+        return False
+    if a == 192 and b == 168:
+        return True
+    if a == 10:
+        return True
+    if a == 172 and 16 <= b <= 31:
+        return True
+    return False
+
+
+def get_local_ip() -> str:
+    candidates: list[str] = []
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.settimeout(0.5)
+    try:
+        sock.connect(("223.5.5.5", 80))
+        ip = sock.getsockname()[0]
+        if ip and not ip.startswith("127."):
+            candidates.append(ip)
     except OSError:
         pass
     finally:
         sock.close()
 
     try:
-        addresses = socket.gethostbyname_ex(socket.gethostname())[2]
-
-        for address in addresses:
-            if not address.startswith("127."):
-                return address
+        _, _, ips = socket.gethostbyname_ex(socket.gethostname())
+        for ip in ips:
+            if ip and not ip.startswith("127.") and ip not in candidates:
+                candidates.append(ip)
     except OSError:
         pass
 
-    return "127.0.0.1"
+    for ip in candidates:
+        if _is_preferred_lan_ip(ip):
+            return ip
+
+    for ip in candidates:
+        if not ip.startswith("169.254."):
+            return ip
+
+    return candidates[0] if candidates else "127.0.0.1"
 
 
 def safe_filename(filename: str) -> str:
@@ -72,18 +105,15 @@ def safe_filename(filename: str) -> str:
     filename = filename.replace("/", "_").replace("\\", "_")
 
     invalid_chars = '<>:"|?*'
-
     for char in invalid_chars:
         filename = filename.replace(char, "_")
 
     filename = filename.strip(" .")
-
     return filename or "received_file"
 
 
-def unique_path(directory, filename):
+def unique_path(directory: Path, filename: str) -> Path:
     path = directory / filename
-
     if not path.exists():
         return path
 
@@ -93,21 +123,18 @@ def unique_path(directory, filename):
 
     while True:
         new_path = directory / f"{stem} ({index}){suffix}"
-
         if not new_path.exists():
             return new_path
-
         index += 1
 
 
-def format_size(size):
+def format_size(size: float | int) -> str:
     size = float(size)
     units = ["B", "KB", "MB", "GB", "TB"]
 
     for unit in units:
         if size < 1024:
             return f"{size:.1f} {unit}"
-
         size /= 1024
 
     return f"{size:.1f} TB"
@@ -123,12 +150,12 @@ class TransferSignals(QObject):
 
 
 class WebSocketClient:
-    def __init__(self, connection):
+    def __init__(self, connection: socket.socket):
         self.connection = connection
         self.send_lock = threading.Lock()
         self.closed = False
 
-    def send_frame(self, opcode, data=b""):
+    def send_frame(self, opcode: int, data: bytes | str = b"") -> None:
         if isinstance(data, str):
             data = data.encode("utf-8")
 
@@ -144,24 +171,21 @@ class WebSocketClient:
         with self.send_lock:
             if self.closed:
                 raise ConnectionError("手机连接已断开")
-
             self.connection.sendall(header + data)
 
-    def send_text(self, data):
-        self.send_frame(
-            0x1,
-            json.dumps(data, ensure_ascii=False)
-        )
+    def send_text(self, data: Any) -> None:
+        self.send_frame(0x1, json.dumps(data, ensure_ascii=False))
 
-    def send_pong(self, data):
+    def send_pong(self, data: bytes) -> None:
         self.send_frame(0xA, data)
 
-    def close(self):
-        # 通过发送锁，避免 close 与 sendall 并发操作同一连接
+    def send_ping(self, data: bytes = b"ping") -> None:
+        self.send_frame(0x9, data)
+
+    def close(self) -> None:
         with self.send_lock:
             if self.closed:
                 return
-
             self.closed = True
 
             try:
@@ -176,7 +200,7 @@ class WebSocketClient:
 
 
 class FileTransferServer:
-    def __init__(self, save_directory):
+    def __init__(self, save_directory: str | Path):
         self.save_directory = Path(save_directory)
         self.token = secrets.token_urlsafe(24)
 
@@ -185,48 +209,41 @@ class FileTransferServer:
 
         self.signals = TransferSignals()
 
-        self.http_server = None
-        self.server_thread = None
+        self.http_server: ThreadingHTTPServer | None = None
+        self.server_thread: threading.Thread | None = None
 
-        self.mobile_client = None
+        self.mobile_client: WebSocketClient | None = None
         self.mobile_client_lock = threading.Lock()
 
         self.transfer_lock = threading.Lock()
         self.transfer_running = False
 
         self.download_lock = threading.Lock()
-        self.active_downloads = {}
+        self.active_downloads: dict[str, dict[str, Any]] = {}
 
         self.local_ip = get_local_ip()
+        self.address = f"http://{self.local_ip}:{TRANSFER_PORT}/?token={self.token}"
 
-        self.address = (
-            f"http://{self.local_ip}:{TRANSFER_PORT}"
-            f"/?token={self.token}"
-        )
-
-    def start(self):
+    def start(self) -> None:
         handler = self.create_handler()
 
-        self.http_server = ThreadingHTTPServer(
+        class ReusableThreadingHTTPServer(ThreadingHTTPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+
+        self.http_server = ReusableThreadingHTTPServer(
             ("0.0.0.0", TRANSFER_PORT),
             handler
         )
 
-        self.http_server.daemon_threads = True
-
         self.server_thread = threading.Thread(
             target=self.http_server.serve_forever,
+            kwargs={"poll_interval": 0.25},
             daemon=True
         )
-
         self.server_thread.start()
 
-    def send_mobile_message(self, message):
-        """
-        始终使用当前最新的 WebSocket 连接发送消息。
-
-        WebSocket 发送失败只影响状态通知，不影响 HTTP 文件传输。
-        """
+    def send_mobile_message(self, message: dict[str, Any]) -> bool:
         with self.mobile_client_lock:
             client = self.mobile_client
 
@@ -236,29 +253,17 @@ class FileTransferServer:
         try:
             client.send_text(message)
             return True
-        except (OSError, ConnectionError, RuntimeError) as e:
-            print(f"[WebSocket] 消息发送失败：{e}")
-
-            # 只有失败的仍然是当前连接，才清空
+        except (OSError, ConnectionError, RuntimeError):
             with self.mobile_client_lock:
                 if self.mobile_client is client:
                     self.mobile_client = None
-
             client.close()
             return False
 
-    def send_download_snapshot(self, client):
-        """
-        新 WebSocket 连接建立后，同步当前活动下载任务。
-
-        注意：快照只恢复页面状态，不会让已经存在的下载任务
-        因为重连而重新创建。
-        """
+    def send_download_snapshot(self, client: WebSocketClient) -> None:
         with self.download_lock:
-            snapshots = []
-
-            for download_id, task in self.active_downloads.items():
-                snapshot = {
+            snapshots = [
+                {
                     "id": task["file_id"],
                     "download_id": download_id,
                     "name": task["name"],
@@ -266,21 +271,17 @@ class FileTransferServer:
                     "current": task["current"],
                     "total": task["total"],
                     "status": task["status"],
+                    "message": task.get("message", ""),
                     "download_url": task["download_url"],
                 }
-
-                snapshots.append(snapshot)
+                for download_id, task in self.active_downloads.items()
+            ]
 
         for snapshot in snapshots:
             try:
                 if client.closed:
                     return
-
-                client.send_text({
-                    "type": "task_snapshot",
-                    **snapshot
-                })
-
+                client.send_text({"type": "task_snapshot", **snapshot})
             except (OSError, ConnectionError, RuntimeError):
                 return
 
@@ -288,44 +289,34 @@ class FileTransferServer:
         transfer_server = self
 
         class RequestHandler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
 
             def log_message(self, format: str, *args: Any) -> None:
                 pass
 
-            def send_json(self, status, data):
-                content = json.dumps(
-                    data,
-                    ensure_ascii=False
-                ).encode("utf-8")
-
+            def send_json(self, status: int, data: Any) -> None:
+                content = json.dumps(data, ensure_ascii=False).encode("utf-8")
                 self.send_response(status)
-                self.send_header(
-                    "Content-Type",
-                    "application/json; charset=utf-8"
-                )
-                self.send_header(
-                    "Content-Length",
-                    str(len(content))
-                )
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(content)))
                 self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
                 self.end_headers()
                 self.wfile.write(content)
+                self.close_connection = True
 
             @staticmethod
-            def check_token(query):
+            def check_token(query: dict[str, list[str]]) -> bool:
                 token = query.get("token", [""])[0]
+                return secrets.compare_digest(token, transfer_server.token)
 
-                return secrets.compare_digest(
-                    token,
-                    transfer_server.token
-                )
-
-            def do_GET(self):
+            def do_GET(self) -> None:
                 parsed = urlparse(self.path)
                 query = parse_qs(parsed.query)
 
                 if not self.check_token(query):
                     self.send_error(403, "访问令牌无效")
+                    self.close_connection = True
                     return
 
                 if parsed.path == "/":
@@ -352,41 +343,32 @@ class FileTransferServer:
                     return
 
                 self.send_error(404)
+                self.close_connection = True
 
-            def show_mobile_page(self):
+            def show_mobile_page(self) -> None:
                 html = MOBILE_HTML.replace(
                     "__TOKEN__",
                     json.dumps(transfer_server.token)
                 )
-
                 content = html.encode("utf-8")
 
                 self.send_response(200)
-                self.send_header(
-                    "Content-Type",
-                    "text/html; charset=utf-8"
-                )
-                self.send_header(
-                    "Content-Length",
-                    str(len(content))
-                )
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(content)))
                 self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
                 self.end_headers()
-
                 self.wfile.write(content)
+                self.close_connection = True
 
-            def show_shared_files(self):
+            def show_shared_files(self) -> None:
                 with transfer_server.lock:
-                    files = list(
-                        transfer_server.shared_files.items()
-                    )
+                    files = list(transfer_server.shared_files.items())
 
                 result = []
-
                 for file_id, file_path in files:
                     if not file_path.is_file():
                         continue
-
                     try:
                         result.append({
                             "id": file_id,
@@ -398,30 +380,23 @@ class FileTransferServer:
 
                 self.send_json(200, result)
 
-            def download_file(self, file_id):
+            def download_file(self, file_id: str) -> None:
                 with transfer_server.lock:
                     file_path = transfer_server.shared_files.get(file_id)
 
                 if file_path is None or not file_path.is_file():
                     self.send_error(404, "文件不存在")
+                    self.close_connection = True
                     return
 
                 try:
                     file_size = file_path.stat().st_size
-
                     self.send_response(200)
-                    self.send_header(
-                        "Content-Type",
-                        "application/octet-stream"
-                    )
-                    self.send_header(
-                        "Content-Length",
-                        str(file_size)
-                    )
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Length", str(file_size))
                     self.send_header(
                         "Content-Disposition",
-                        "attachment; filename*=UTF-8''"
-                        + quote(file_path.name)
+                        "attachment; filename*=UTF-8''" + quote(file_path.name)
                     )
                     self.send_header("Connection", "close")
                     self.end_headers()
@@ -429,41 +404,37 @@ class FileTransferServer:
                     with open(file_path, "rb") as file:
                         while True:
                             data = file.read(BUFFER_SIZE)
-
                             if not data:
                                 break
-
                             self.wfile.write(data)
-
                 except (OSError, ConnectionError):
                     pass
+                finally:
+                    self.close_connection = True
 
-            def download_to_mobile(self, file_id, download_id):
-                """手机浏览器通过 HTTP 分块下载文件"""
-
+            def download_to_mobile(self, file_id: str, download_id: str) -> None:
                 if not download_id:
                     self.send_error(400, "下载任务无效")
+                    self.close_connection = True
                     return
 
                 with transfer_server.download_lock:
-                    task = transfer_server.active_downloads.get(
-                        download_id
-                    )
+                    task = transfer_server.active_downloads.get(download_id)
 
                 if task is None or task["file_id"] != file_id:
                     self.send_error(404, "下载任务不存在")
+                    self.close_connection = True
                     return
 
-                file_path = task["file_path"]
-
+                file_path: Path = task["file_path"]
                 if not file_path.is_file():
                     with transfer_server.download_lock:
                         task["success"] = False
                         task["status"] = "failed"
                         task["message"] = "文件不存在"
-
                     task["event"].set()
                     self.send_error(404, "文件不存在")
+                    self.close_connection = True
                     return
 
                 try:
@@ -473,22 +444,21 @@ class FileTransferServer:
                         task["success"] = False
                         task["status"] = "failed"
                         task["message"] = str(e)
-
                     task["event"].set()
                     self.send_error(404, "无法读取文件")
+                    self.close_connection = True
                     return
 
                 received = 0
                 success = False
                 message = "下载失败"
+                last_notify_time = 0.0
 
-                # 标记 HTTP 下载已经建立
                 with transfer_server.download_lock:
                     task["status"] = "sending"
                     task["total"] = file_size
                     task["current"] = 0
 
-                # 通知失败不能影响 HTTP 下载
                 transfer_server.send_mobile_message({
                     "type": "download_started",
                     "id": file_id,
@@ -499,18 +469,11 @@ class FileTransferServer:
 
                 try:
                     self.send_response(200)
-                    self.send_header(
-                        "Content-Type",
-                        "application/octet-stream"
-                    )
-                    self.send_header(
-                        "Content-Length",
-                        str(file_size)
-                    )
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Length", str(file_size))
                     self.send_header(
                         "Content-Disposition",
-                        "attachment; filename*=UTF-8''"
-                        + quote(file_path.name)
+                        "attachment; filename*=UTF-8''" + quote(file_path.name)
                     )
                     self.send_header("Cache-Control", "no-store")
                     self.send_header("Connection", "close")
@@ -519,58 +482,43 @@ class FileTransferServer:
                     with open(file_path, "rb") as file:
                         while True:
                             data = file.read(BUFFER_SIZE)
-
                             if not data:
                                 break
 
-                            # 写入并 flush 成功后，才计入实际发送量
                             self.wfile.write(data)
-                            self.wfile.flush()
-
                             received += len(data)
 
-                            with transfer_server.download_lock:
-                                task["current"] = received
-                                task["total"] = file_size
-                                task["status"] = "sending"
+                            now = time.monotonic()
+                            is_done = received >= file_size
+                            if is_done or (now - last_notify_time) >= PROGRESS_NOTIFY_INTERVAL:
+                                self.wfile.flush()
+                                last_notify_time = now
 
-                            transfer_server.signals.send_progress.emit(
-                                file_id,
-                                received,
-                                file_size
-                            )
+                                with transfer_server.download_lock:
+                                    task["current"] = received
+                                    task["total"] = file_size
+                                    task["status"] = "sending"
 
-                            # WebSocket 推送失败不影响 HTTP 传输
-                            transfer_server.send_mobile_message({
-                                "type": "file_progress",
-                                "id": file_id,
-                                "download_id": download_id,
-                                "current": received,
-                                "total": file_size
-                            })
+                                transfer_server.signals.send_progress.emit(
+                                    file_id,
+                                    received,
+                                    file_size
+                                )
 
+                                transfer_server.send_mobile_message({
+                                    "type": "file_progress",
+                                    "id": file_id,
+                                    "download_id": download_id,
+                                    "current": received,
+                                    "total": file_size
+                                })
+
+                    self.wfile.flush()
                     success = received == file_size
-                    message = (
-                        "发送完成"
-                        if success
-                        else "文件传输不完整"
-                    )
-
-                    print(
-                        f"[文件传输] {file_path.name}："
-                        f"发送 {received}/{file_size} 字节，"
-                        f"{message}"
-                    )
+                    message = "发送完成" if success else "文件传输不完整"
 
                 except (OSError, ConnectionError) as e:
-                    message = str(e)
-
-                    print(
-                        f"[文件传输] {file_path.name}："
-                        f"连接中断，已发送 "
-                        f"{received}/{file_size} 字节，"
-                        f"异常：{repr(e)}"
-                    )
+                    message = str(e) or "连接中断"
 
                 finally:
                     with transfer_server.download_lock:
@@ -578,11 +526,10 @@ class FileTransferServer:
                         task["message"] = message
                         task["current"] = received
                         task["total"] = file_size
-                        task["status"] = (
-                            "success" if success else "failed"
-                        )
+                        task["status"] = "success" if success else "failed"
 
                     task["event"].set()
+                    self.close_connection = True
 
                     if not success:
                         transfer_server.send_mobile_message({
@@ -594,26 +541,21 @@ class FileTransferServer:
                             "message": message
                         })
 
-            def handle_websocket(self):
+            def handle_websocket(self) -> None:
                 if self.headers.get("Upgrade", "").lower() != "websocket":
                     self.send_error(400, "WebSocket 升级请求无效")
+                    self.close_connection = True
                     return
 
                 websocket_key = self.headers.get("Sec-WebSocket-Key")
-
                 if not websocket_key:
                     self.send_error(400, "WebSocket Key 无效")
+                    self.close_connection = True
                     return
 
-                accept_source = (
-                        websocket_key
-                        + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-                )
-
+                accept_source = websocket_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
                 accept_value = base64.b64encode(
-                    hashlib.sha1(
-                        accept_source.encode("ascii")
-                    ).digest()
+                    hashlib.sha1(accept_source.encode("ascii")).digest()
                 ).decode("ascii")
 
                 response = (
@@ -625,14 +567,13 @@ class FileTransferServer:
                 )
 
                 try:
-                    self.connection.sendall(
-                        response.encode("ascii")
-                    )
+                    self.connection.sendall(response.encode("ascii"))
+                    self.connection.settimeout(25.0)
                 except OSError:
+                    self.close_connection = True
                     return
 
                 client = WebSocketClient(self.connection)
-
                 transfer_server.register_mobile_client(client)
 
                 try:
@@ -641,12 +582,18 @@ class FileTransferServer:
                     pass
                 finally:
                     transfer_server.unregister_mobile_client(client)
+                    self.close_connection = True
 
-            def receive_websocket_frames(self, client):
+            def receive_websocket_frames(self, client: WebSocketClient) -> None:
                 connection = self.connection
 
-                while True:
-                    first = self.recv_exact(connection, 2)
+                while not client.closed:
+                    try:
+                        first = self.recv_exact(connection, 2)
+                    except socket.timeout:
+                        # 周期性发送心跳，避免 NAT/路由器空闲回收连接
+                        client.send_ping(b"hb")
+                        continue
 
                     if not first:
                         break
@@ -656,22 +603,11 @@ class FileTransferServer:
                     length = first[1] & 0x7F
 
                     if length == 126:
-                        length = struct.unpack(
-                            "!H",
-                            self.recv_exact(connection, 2)
-                        )[0]
-
+                        length = struct.unpack("!H", self.recv_exact(connection, 2))[0]
                     elif length == 127:
-                        length = struct.unpack(
-                            "!Q",
-                            self.recv_exact(connection, 8)
-                        )[0]
+                        length = struct.unpack("!Q", self.recv_exact(connection, 8))[0]
 
-                    mask = b""
-
-                    if masked:
-                        mask = self.recv_exact(connection, 4)
-
+                    mask = self.recv_exact(connection, 4) if masked else b""
                     payload = self.recv_exact(connection, length)
 
                     if masked:
@@ -682,48 +618,41 @@ class FileTransferServer:
 
                     if opcode == 0x8:
                         break
-
-                    if opcode == 0x9:
+                    elif opcode == 0x9:
                         client.send_pong(payload)
+                    elif opcode == 0xA:
                         continue
-
-                    if opcode == 0x1:
+                    elif opcode == 0x1:
                         self.handle_mobile_message(client, payload)
 
-            def handle_mobile_message(self, client, payload):
-                """处理手机端 WebSocket 消息，只接受当前连接的消息"""
-
+            def handle_mobile_message(self, client: WebSocketClient, payload: bytes) -> None:
                 with transfer_server.mobile_client_lock:
                     if transfer_server.mobile_client is not client:
                         return
 
                 try:
-                    message = json.loads(
-                        payload.decode("utf-8")
-                    )
+                    message = json.loads(payload.decode("utf-8"))
                 except (ValueError, UnicodeDecodeError):
                     return
 
-                message_type = message.get("type")
+                msg_type = message.get("type")
+                if msg_type == "ping":
+                    try:
+                        client.send_text({"type": "pong"})
+                    except (OSError, ConnectionError):
+                        pass
+                    return
 
-                if message_type != "download_unavailable":
+                if msg_type != "download_unavailable":
                     return
 
                 download_id = message.get("download_id", "")
-
                 if not download_id:
                     return
 
                 with transfer_server.download_lock:
-                    task = transfer_server.active_downloads.get(
-                        download_id
-                    )
-
-                    if task is None:
-                        return
-
-                    # 只有 HTTP 下载尚未开始时，才允许标记不可下载
-                    if task["started_event"].is_set():
+                    task = transfer_server.active_downloads.get(download_id)
+                    if task is None or task["started_event"].is_set():
                         return
 
                     task["success"] = False
@@ -736,103 +665,85 @@ class FileTransferServer:
                 task["event"].set()
 
             @staticmethod
-            def recv_exact(connection, length):
+            def recv_exact(connection: socket.socket, length: int) -> bytes:
                 data = bytearray()
-
                 while len(data) < length:
                     chunk = connection.recv(length - len(data))
-
                     if not chunk:
                         raise ConnectionError("WebSocket 连接关闭")
-
                     data.extend(chunk)
-
                 return bytes(data)
 
-            def do_POST(self):
+            def do_POST(self) -> None:
                 parsed = urlparse(self.path)
                 query = parse_qs(parsed.query)
 
                 if parsed.path != "/upload":
                     self.send_error(404)
+                    self.close_connection = True
                     return
 
                 if not self.check_token(query):
                     self.send_error(403, "访问令牌无效")
+                    self.close_connection = True
                     return
 
-                filename = safe_filename(
-                    query.get("filename", ["received_file"])[0]
-                )
+                filename = safe_filename(query.get("filename", ["received_file"])[0])
+                temp_path: Path | None = None
+                last_notify_time = 0.0
 
                 try:
-                    file_size = int(
-                        self.headers.get("Content-Length", "-1")
-                    )
-
+                    file_size = int(self.headers.get("Content-Length", "-1"))
                     if file_size < 0:
                         raise ValueError("文件大小无效")
-
                     if file_size > MAX_FILE_SIZE:
                         raise ValueError("文件超过 10GB，暂不接收")
 
-                    transfer_server.save_directory.mkdir(
-                        parents=True,
-                        exist_ok=True
-                    )
-
-                    target = unique_path(
-                        transfer_server.save_directory,
-                        filename
-                    )
-
+                    transfer_server.save_directory.mkdir(parents=True, exist_ok=True)
+                    target = unique_path(transfer_server.save_directory, filename)
                     temp_path = target.with_name(
-                        target.name + "." + uuid.uuid4().hex + ".part"
+                        f"{target.name}.{uuid.uuid4().hex}.part"
                     )
 
                     received = 0
+                    transfer_server.signals.upload_progress.emit(filename, 0, file_size)
 
-                    try:
-                        with open(temp_path, "wb") as file:
-                            while received < file_size:
-                                data = self.rfile.read(
-                                    min(
-                                        BUFFER_SIZE,
-                                        file_size - received
-                                    )
-                                )
+                    with open(temp_path, "wb") as file:
+                        while received < file_size:
+                            data = self.rfile.read(min(BUFFER_SIZE, file_size - received))
+                            if not data:
+                                raise ConnectionError("上传中断")
 
-                                if not data:
-                                    raise ConnectionError("上传中断")
+                            file.write(data)
+                            received += len(data)
 
-                                file.write(data)
-                                received += len(data)
-
+                            now = time.monotonic()
+                            if received >= file_size or (now - last_notify_time) >= PROGRESS_NOTIFY_INTERVAL:
+                                last_notify_time = now
                                 transfer_server.signals.upload_progress.emit(
                                     filename,
                                     received,
                                     file_size
                                 )
 
-                        os.replace(temp_path, target)
-
-                    except Exception:
-                        if temp_path.exists():
-                            temp_path.unlink()
-                        raise
+                    file.flush()
+                    os.replace(temp_path, target)
+                    temp_path = None
 
                     transfer_server.signals.upload_finished.emit(
                         filename,
                         True,
                         f"已保存到：{target}"
                     )
-
-                    self.send_json(200, {
-                        "success": True,
-                        "message": "上传成功",
-                    })
+                    self.send_json(200, {"success": True, "message": "上传成功"})
 
                 except Exception as e:
+                    if temp_path and temp_path.exists():
+                        try:
+                            temp_path.unlink()
+                        except OSError:
+                            pass
+
                     transfer_server.signals.upload_finished.emit(
                         filename,
                         False,
@@ -840,21 +751,13 @@ class FileTransferServer:
                     )
 
                     try:
-                        self.send_json(400, {
-                            "success": False,
-                            "message": str(e),
-                        })
+                        self.send_json(400, {"success": False, "message": str(e)})
                     except OSError:
                         pass
 
         return RequestHandler
 
-    def register_mobile_client(self, client):
-        """
-        注册新连接时先替换当前连接，再关闭旧连接。
-
-        旧连接的 finally/unregister 不会清除新连接。
-        """
+    def register_mobile_client(self, client: WebSocketClient) -> None:
         with self.mobile_client_lock:
             old_client = self.mobile_client
             self.mobile_client = client
@@ -862,35 +765,32 @@ class FileTransferServer:
         if old_client and old_client is not client:
             old_client.close()
 
-        # 新连接建立后恢复活动任务状态
         self.send_download_snapshot(client)
 
-    def unregister_mobile_client(self, client):
+    def unregister_mobile_client(self, client: WebSocketClient) -> None:
         with self.mobile_client_lock:
             if self.mobile_client is client:
                 self.mobile_client = None
-
         client.close()
 
-    def has_mobile_client(self):
+    def has_mobile_client(self) -> bool:
         with self.mobile_client_lock:
             return (
                     self.mobile_client is not None
                     and not self.mobile_client.closed
             )
 
-    def set_shared_files(self, files):
+    def set_shared_files(self, files: dict[str, Path]) -> None:
         with self.lock:
             self.shared_files = dict(files)
 
-    def start_transfer(self):
+    def start_transfer(self) -> tuple[bool, str]:
         if not self.has_mobile_client():
             return False, "手机尚未连接，请先使用手机扫码打开页面"
 
         with self.transfer_lock:
             if self.transfer_running:
                 return False, "文件正在传输中，请勿重复操作"
-
             self.transfer_running = True
 
         with self.lock:
@@ -899,7 +799,6 @@ class FileTransferServer:
         if not files:
             with self.transfer_lock:
                 self.transfer_running = False
-
             return False, "请先添加要发送的文件"
 
         thread = threading.Thread(
@@ -907,14 +806,10 @@ class FileTransferServer:
             args=(files,),
             daemon=True
         )
-
         thread.start()
-
         return True, "已开始向手机发送文件"
 
-    def send_files_to_mobile(self, files):
-        """通知手机自动下载，等待 HTTP 下载连接建立及传输完成"""
-
+    def send_files_to_mobile(self, files: list[tuple[str, Path]]) -> None:
         success_count = 0
         failed_count = 0
 
@@ -927,7 +822,6 @@ class FileTransferServer:
                         raise FileNotFoundError("文件不存在")
 
                     file_size = file_path.stat().st_size
-
                     download_url = (
                         f"/receive/{file_id}"
                         f"?token={self.token}"
@@ -951,14 +845,8 @@ class FileTransferServer:
                     with self.download_lock:
                         self.active_downloads[download_id] = task
 
-                    self.signals.send_progress.emit(
-                        file_id,
-                        0,
-                        file_size
-                    )
+                    self.signals.send_progress.emit(file_id, 0, file_size)
 
-                    # 使用当前 WebSocket 连接通知手机。
-                    # 如果刚好断线，重连后会通过任务快照恢复。
                     self.send_mobile_message({
                         "type": "file_start",
                         "id": file_id,
@@ -968,24 +856,15 @@ class FileTransferServer:
                         "download_url": download_url
                     })
 
-                    # 等待手机真正请求 HTTP 下载接口
-                    started = task["started_event"].wait(
-                        timeout=DOWNLOAD_START_TIMEOUT
-                    )
-
+                    started = task["started_event"].wait(timeout=DOWNLOAD_START_TIMEOUT)
                     if not started:
                         if task["event"].is_set():
                             raise RuntimeError(task["message"])
-
                         raise TimeoutError(
-                            "手机未建立下载连接，请检查手机浏览器是否允许下载"
+                            "手机未建立下载连接，请检查手机浏览器下载权限或拦截设置"
                         )
 
-                    # HTTP 已经建立后，WebSocket 是否断开不影响这里等待
-                    completed = task["event"].wait(
-                        timeout=DOWNLOAD_TIMEOUT
-                    )
-
+                    completed = task["event"].wait(timeout=DOWNLOAD_TIMEOUT)
                     if not completed:
                         raise TimeoutError("文件传输超时")
 
@@ -1000,26 +879,15 @@ class FileTransferServer:
                         "total": file_size
                     })
 
-                    self.signals.send_finished.emit(
-                        file_id,
-                        True,
-                        "发送完成"
-                    )
-
+                    self.signals.send_finished.emit(file_id, True, "发送完成")
                     success_count += 1
 
+                    # 多文件场景下短暂间隔，减少部分手机浏览器并发/连续下载拦截
+                    time.sleep(0.25)
+
                 except Exception as e:
-                    self.signals.send_finished.emit(
-                        file_id,
-                        False,
-                        str(e)
-                    )
-
+                    self.signals.send_finished.emit(file_id, False, str(e))
                     failed_count += 1
-
-                    print(
-                        f"[文件传输] {file_path.name} 失败：{e}"
-                    )
 
                     self.send_mobile_message({
                         "type": "file_error",
@@ -1038,27 +906,17 @@ class FileTransferServer:
                 "failed": failed_count,
             })
 
-            message = (
-                f"传输结束：成功 {success_count} 个，"
-                f"失败 {failed_count} 个"
-            )
-
-            self.signals.transfer_finished.emit(
-                failed_count == 0,
-                message
-            )
+            message = f"传输结束：成功 {success_count} 个，失败 {failed_count} 个"
+            self.signals.transfer_finished.emit(failed_count == 0, message)
 
         except Exception as e:
-            self.signals.transfer_finished.emit(
-                False,
-                f"传输失败：{e}"
-            )
+            self.signals.transfer_finished.emit(False, f"传输失败：{e}")
 
         finally:
             with self.transfer_lock:
                 self.transfer_running = False
 
-    def stop(self):
+    def stop(self) -> None:
         with self.mobile_client_lock:
             client = self.mobile_client
             self.mobile_client = None
@@ -1180,7 +1038,7 @@ MOBILE_HTML = r"""
             width: 0;
             background: #2563eb;
             border-radius: 10px;
-            transition: width .15s;
+            transition: width .12s linear;
         }
 
         .status {
@@ -1287,7 +1145,7 @@ MOBILE_HTML = r"""
             width: 0;
             background: #2563eb;
             border-radius: 10px;
-            transition: width .15s;
+            transition: width .12s linear;
         }
 
         .received-size {
@@ -1388,9 +1246,10 @@ const IS_WECHAT = /MicroMessenger/i.test(navigator.userAgent);
 
 let websocket = null;
 let reconnectTimer = null;
+let heartbeatTimer = null;
+let reconnectDelay = 800;
 let socketGeneration = 0;
 
-// 每个下载任务独立管理，不再使用单个 currentFile
 const receiveTasks = new Map();
 
 if (IS_WECHAT) {
@@ -1400,14 +1259,12 @@ if (IS_WECHAT) {
 
 function formatSize(size) {
     size = Number(size) || 0;
-
     const units = ["B", "KB", "MB", "GB", "TB"];
 
     for (const unit of units) {
         if (size < 1024) {
             return size.toFixed(1) + " " + unit;
         }
-
         size /= 1024;
     }
 
@@ -1417,7 +1274,6 @@ function formatSize(size) {
 
 function setConnectionStatus(text, connected) {
     connectionStatus.textContent = text;
-
     if (connected) {
         connectionDot.classList.add("connected");
     } else {
@@ -1426,19 +1282,71 @@ function setConnectionStatus(text, connected) {
 }
 
 
-function scheduleReconnect() {
+function clearReconnectTimer() {
     if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+    }
+}
+
+
+function stopHeartbeat() {
+    if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+    }
+}
+
+
+function startHeartbeat(ws, generation) {
+    stopHeartbeat();
+    heartbeatTimer = setInterval(function() {
+        if (
+            websocket !== ws ||
+            generation !== socketGeneration ||
+            ws.readyState !== WebSocket.OPEN
+        ) {
+            return;
+        }
+        try {
+            ws.send(JSON.stringify({ type: "ping" }));
+        } catch (e) {
+            try {
+                ws.close();
+            } catch (_) {}
+        }
+    }, 15000);
+}
+
+
+function scheduleReconnect(immediate = false) {
+    if (document.hidden) {
         return;
     }
 
+    if (reconnectTimer && !immediate) {
+        return;
+    }
+
+    if (immediate && reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+    }
+
+    const delay = immediate ? 120 : reconnectDelay;
     reconnectTimer = setTimeout(function() {
         reconnectTimer = null;
         connectReceiver();
-    }, 3000);
+    }, delay);
+
+    if (!immediate) {
+        reconnectDelay = Math.min(8000, Math.floor(reconnectDelay * 1.6));
+    }
 }
 
 
 function connectReceiver() {
+    clearReconnectTimer();
 
     if (
         websocket &&
@@ -1450,30 +1358,23 @@ function connectReceiver() {
         return;
     }
 
-    const protocol =
-        location.protocol === "https:" ? "wss:" : "ws:";
-
+    const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const url =
         protocol + "//" + location.host +
         "/ws?token=" + encodeURIComponent(TOKEN);
 
     const ws = new WebSocket(url);
     const generation = ++socketGeneration;
-
     websocket = ws;
 
     setConnectionStatus("正在连接电脑...", false);
 
     ws.onopen = function() {
-
-        // 旧连接的事件不能修改新连接状态
-        if (
-            websocket !== ws ||
-            generation !== socketGeneration
-        ) {
+        if (websocket !== ws || generation !== socketGeneration) {
             return;
         }
-
+        reconnectDelay = 800;
+        startHeartbeat(ws, generation);
         setConnectionStatus(
             IS_WECHAT
                 ? "已连接电脑，请在系统浏览器中接收文件"
@@ -1483,20 +1384,14 @@ function connectReceiver() {
     };
 
     ws.onmessage = function(event) {
-
-        if (
-            websocket !== ws ||
-            generation !== socketGeneration
-        ) {
+        if (websocket !== ws || generation !== socketGeneration) {
             return;
         }
-
         if (typeof event.data !== "string") {
             return;
         }
 
         let message;
-
         try {
             message = JSON.parse(event.data);
         } catch (e) {
@@ -1507,44 +1402,47 @@ function connectReceiver() {
     };
 
     ws.onerror = function() {
-
-        if (
-            websocket !== ws ||
-            generation !== socketGeneration
-        ) {
+        if (websocket !== ws || generation !== socketGeneration) {
             return;
         }
-
-        setConnectionStatus("连接异常，正在重连...", false);
+        setConnectionStatus("连接波动，准备重连...", false);
     };
 
     ws.onclose = function() {
-
-        // 旧连接关闭时不能清除新连接，也不能重复安排重连
-        if (
-            websocket !== ws ||
-            generation !== socketGeneration
-        ) {
+        stopHeartbeat();
+        if (websocket !== ws || generation !== socketGeneration) {
             return;
         }
-
         websocket = null;
-
-        setConnectionStatus("连接断开，正在重连...", false);
-
-        scheduleReconnect();
+        setConnectionStatus("连接已断开，正在重连...", false);
+        scheduleReconnect(false);
     };
 }
 
 
+document.addEventListener("visibilitychange", function() {
+    if (!document.hidden) {
+        if (
+            !websocket ||
+            (
+                websocket.readyState !== WebSocket.OPEN &&
+                websocket.readyState !== WebSocket.CONNECTING
+            )
+        ) {
+            scheduleReconnect(true);
+        }
+    }
+});
+
+window.addEventListener("online", function() {
+    reconnectDelay = 800;
+    scheduleReconnect(true);
+});
+
+
 function sendWebSocketMessage(message) {
-
     const ws = websocket;
-
-    if (
-        ws &&
-        ws.readyState === WebSocket.OPEN
-    ) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
         try {
             ws.send(JSON.stringify(message));
             return true;
@@ -1552,21 +1450,16 @@ function sendWebSocketMessage(message) {
             return false;
         }
     }
-
     return false;
 }
 
 
 function createReceiveTask(message) {
-
     const downloadId = message.download_id;
-
     if (!downloadId) {
         return null;
     }
 
-    // 同一个任务重连后再次收到消息，不重复创建 DOM，
-    // 也不重复触发浏览器下载。
     if (receiveTasks.has(downloadId)) {
         return receiveTasks.get(downloadId);
     }
@@ -1604,18 +1497,14 @@ function createReceiveTask(message) {
     const receiveProgress = document.createElement("div");
     receiveProgress.className = "receive-progress";
 
-    const progressInner = document.createElement("div");
-    progressInner.className = "receive-progress-inner";
-
-    receiveProgress.appendChild(progressInner);
+    const inner = document.createElement("div");
+    inner.className = "receive-progress-inner";
+    receiveProgress.appendChild(inner);
 
     const receivedSize = document.createElement("div");
     receivedSize.className = "received-size";
-
     const total = Number(message.size || message.total || 0);
-
-    receivedSize.textContent =
-        formatSize(0) + " / " + formatSize(total);
+    receivedSize.textContent = formatSize(0) + " / " + formatSize(total);
 
     info.appendChild(name);
     info.appendChild(size);
@@ -1625,7 +1514,6 @@ function createReceiveTask(message) {
 
     item.appendChild(icon);
     item.appendChild(info);
-
     receivedList.appendChild(item);
 
     const task = {
@@ -1638,22 +1526,19 @@ function createReceiveTask(message) {
         downloadUrl: message.download_url || "",
         item: item,
         statusElement: status,
-        progressElement: progressInner,
+        progressElement: inner,
         sizeElement: receivedSize,
         started: false
     };
 
     receiveTasks.set(downloadId, task);
-
     return task;
 }
 
 
 function updateReceiveProgress(task, current, total) {
-
     current = Math.max(0, Number(current) || 0);
     total = Math.max(0, Number(total) || task.size || 0);
-
     if (total > 0) {
         current = Math.min(current, total);
     }
@@ -1661,19 +1546,13 @@ function updateReceiveProgress(task, current, total) {
     task.current = current;
     task.size = total;
 
-    const percent = total > 0
-        ? Math.min(100, current * 100 / total)
-        : 0;
-
+    const percent = total > 0 ? Math.min(100, current * 100 / total) : 0;
     task.progressElement.style.width = percent + "%";
-
-    task.sizeElement.textContent =
-        formatSize(current) + " / " + formatSize(total);
+    task.sizeElement.textContent = formatSize(current) + " / " + formatSize(total);
 }
 
 
 function updateReceiveStatus(task, status, message) {
-
     task.status = status;
 
     const labels = {
@@ -1684,7 +1563,6 @@ function updateReceiveStatus(task, status, message) {
     };
 
     let text = labels[status] || status;
-
     if (message) {
         text += "：" + message;
     }
@@ -1702,55 +1580,36 @@ function updateReceiveStatus(task, status, message) {
 
 
 function startAutomaticDownload(message) {
-
     const task = createReceiveTask(message);
-
     if (!task) {
         return;
     }
 
     task.downloadUrl = message.download_url || task.downloadUrl;
-
     if (task.started) {
         return;
     }
 
-    // 微信内置浏览器不尝试触发自动下载
     if (IS_WECHAT) {
-
         task.started = true;
-
-        updateReceiveStatus(
-            task,
-            "failed",
-            "请在系统浏览器中打开页面"
-        );
-
-        setConnectionStatus(
-            "请在系统浏览器中打开此页面后重新传输",
-            true
-        );
-
+        updateReceiveStatus(task, "failed", "请在系统浏览器中打开页面");
+        setConnectionStatus("请在系统浏览器中打开此页面后重新传输", true);
         sendWebSocketMessage({
             type: "download_unavailable",
             download_id: message.download_id
         });
-
         return;
     }
 
     task.started = true;
-
     updateReceiveStatus(task, "waiting");
 
     const link = document.createElement("a");
-
     link.href = task.downloadUrl;
     link.download = task.name;
     link.style.display = "none";
 
     document.body.appendChild(link);
-
     link.click();
 
     setTimeout(function() {
@@ -1760,15 +1619,12 @@ function startAutomaticDownload(message) {
 
 
 function handleTaskSnapshot(message) {
-
     const task = createReceiveTask(message);
-
     if (!task) {
         return;
     }
 
     task.downloadUrl = message.download_url || task.downloadUrl;
-
     updateReceiveProgress(
         task,
         message.current || 0,
@@ -1776,19 +1632,14 @@ function handleTaskSnapshot(message) {
     );
 
     if (message.status === "success") {
-
-        updateReceiveProgress(
-            task,
-            message.total || message.size || 0,
-            message.total || message.size || 0
-        );
-
+        const total = Number(message.total || message.size || 0);
+        updateReceiveProgress(task, total, total);
         updateReceiveStatus(task, "success");
         return;
     }
 
     if (message.status === "failed") {
-        updateReceiveStatus(task, "failed", "传输失败");
+        updateReceiveStatus(task, "failed", message.message || "传输失败");
         return;
     }
 
@@ -1797,7 +1648,6 @@ function handleTaskSnapshot(message) {
         return;
     }
 
-    // 任务尚未开始 HTTP 下载时，重连后恢复自动下载
     if (!task.started && message.download_url) {
         startAutomaticDownload(message);
     }
@@ -1805,69 +1655,51 @@ function handleTaskSnapshot(message) {
 
 
 function handleServerMessage(message) {
+    if (message.type === "pong") {
+        return;
+    }
 
     if (message.type === "file_start") {
-
         startAutomaticDownload(message);
         return;
     }
 
     if (message.type === "task_snapshot") {
-
         handleTaskSnapshot(message);
         return;
     }
 
     if (message.type === "download_started") {
-
         const task = receiveTasks.get(message.download_id);
-
         if (task) {
             updateReceiveStatus(task, "sending");
         }
-
         setConnectionStatus("正在接收文件...", true);
         return;
     }
 
     if (message.type === "file_progress") {
-
         const task = receiveTasks.get(message.download_id);
-
         if (task) {
-            updateReceiveProgress(
-                task,
-                message.current,
-                message.total
-            );
-
+            updateReceiveProgress(task, message.current, message.total);
             updateReceiveStatus(task, "sending");
         }
-
         return;
     }
 
     if (message.type === "file_end") {
-
         const task = receiveTasks.get(message.download_id);
-
         if (task) {
-            const total = Number(
-                message.total || task.size || 0
-            );
-
+            const total = Number(message.total || task.size || 0);
             updateReceiveProgress(task, total, total);
             updateReceiveStatus(task, "success");
         }
-
         setConnectionStatus("文件接收完成，等待下一个文件", true);
         return;
     }
 
     if (message.type === "file_error") {
-
         const task = receiveTasks.get(message.download_id);
-
         if (task) {
             if (message.current !== undefined) {
                 updateReceiveProgress(
@@ -1876,59 +1708,52 @@ function handleServerMessage(message) {
                     message.total || task.size
                 );
             }
-
-            updateReceiveStatus(
-                task,
-                "failed",
-                message.message || ""
-            );
+            updateReceiveStatus(task, "failed", message.message || "");
         }
-
         setConnectionStatus("文件下载失败", true);
         return;
     }
 
     if (message.type === "transfer_end") {
-
         setConnectionStatus(
             "传输完成：成功 " + message.success +
             " 个，失败 " + message.failed + " 个",
             true
         );
-
         return;
     }
 }
 
 
 fileInput.addEventListener("change", async function() {
-
     const files = Array.from(fileInput.files);
-
     if (files.length === 0) {
         return;
     }
 
+    let okCount = 0;
+    let failCount = 0;
+
     for (let i = 0; i < files.length; i++) {
-
         const file = files[i];
-
         progress.style.display = "block";
         progressInner.style.width = "0%";
-
         uploadStatus.textContent =
-            "正在上传：" + file.name;
+            "正在上传 (" + (i + 1) + "/" + files.length + ")：" + file.name;
 
         try {
             await uploadFile(file);
-
+            okCount++;
         } catch (error) {
-
+            failCount++;
             uploadStatus.textContent =
                 file.name + " 上传失败：" + error.message;
-
-            break;
         }
+    }
+
+    if (files.length > 1) {
+        uploadStatus.textContent =
+            "批量上传结束：成功 " + okCount + " 个，失败 " + failCount + " 个";
     }
 
     fileInput.value = "";
@@ -1936,11 +1761,8 @@ fileInput.addEventListener("change", async function() {
 
 
 function uploadFile(file) {
-
     return new Promise((resolve, reject) => {
-
         const xhr = new XMLHttpRequest();
-
         const url =
             "/upload?token=" + encodeURIComponent(TOKEN) +
             "&filename=" + encodeURIComponent(file.name);
@@ -1948,14 +1770,9 @@ function uploadFile(file) {
         xhr.open("POST", url, true);
 
         xhr.upload.onprogress = function(event) {
-
             if (event.lengthComputable) {
-
-                const percent =
-                    Math.floor(event.loaded * 100 / event.total);
-
+                const percent = Math.floor(event.loaded * 100 / event.total);
                 progressInner.style.width = percent + "%";
-
                 uploadStatus.textContent =
                     "正在上传：" + file.name +
                     "  " + formatSize(event.loaded) +
@@ -1964,9 +1781,7 @@ function uploadFile(file) {
         };
 
         xhr.onload = function() {
-
             let result = {};
-
             try {
                 result = JSON.parse(xhr.responseText);
             } catch (e) {
@@ -1974,21 +1789,11 @@ function uploadFile(file) {
                 return;
             }
 
-            if (
-                xhr.status >= 200 &&
-                xhr.status < 300 &&
-                result.success
-            ) {
-
+            if (xhr.status >= 200 && xhr.status < 300 && result.success) {
                 progressInner.style.width = "100%";
-
-                uploadStatus.textContent =
-                    file.name + " 上传成功";
-
+                uploadStatus.textContent = file.name + " 上传成功";
                 resolve();
-
             } else {
-
                 reject(new Error(result.message || "上传失败"));
             }
         };
@@ -2019,36 +1824,26 @@ class RoundedProgressBar(QProgressBar):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-
         self.setRange(0, 100)
         self.setValue(0)
         self.setFormat("%p%")
         self.setFixedHeight(16)
-        self.setSizePolicy(
-            QSizePolicy.Expanding,
-            QSizePolicy.Fixed
-        )
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
         self.chunk_color = "#cbd5e1"
         self.text_color = "#475569"
         self.setTextVisible(True)
 
-    def set_progress_style(self, chunk_color, text_color="#475569"):
+    def set_progress_style(self, chunk_color: str, text_color: str = "#475569") -> None:
         self.chunk_color = chunk_color
         self.text_color = text_color
         self.update()
 
-    def paintEvent(self, event):
+    def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
 
-        rect = QRectF(self.rect()).adjusted(
-            0.5,
-            0.5,
-            -0.5,
-            -0.5
-        )
-
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         radius = rect.height() / 2
 
         painter.setPen(Qt.NoPen)
@@ -2064,31 +1859,18 @@ class RoundedProgressBar(QProgressBar):
             fill_width = rect.width() * percent
 
             painter.save()
-
             clip_path = QPainterPath()
             clip_path.addRoundedRect(rect, radius, radius)
-
             painter.setClipPath(clip_path)
             painter.setBrush(QColor(self.chunk_color))
-
             painter.drawRect(
-                QRectF(
-                    rect.left(),
-                    rect.top(),
-                    fill_width,
-                    rect.height()
-                )
+                QRectF(rect.left(), rect.top(), fill_width, rect.height())
             )
-
             painter.restore()
 
         if self.isTextVisible():
             painter.setPen(QColor(self.text_color))
-            painter.drawText(
-                self.rect(),
-                Qt.AlignCenter,
-                self.text()
-            )
+            painter.drawText(self.rect(), Qt.AlignCenter, self.text())
 
         painter.end()
 
@@ -2098,7 +1880,6 @@ class SharedFileCard(QFrame):
 
     def __init__(self, file_id: str, file_name: str, size_text: str, parent=None):
         super().__init__(parent)
-
         self.file_id = file_id
         self.selected = False
 
@@ -2176,11 +1957,11 @@ class SharedFileCard(QFrame):
         layout.addLayout(bottom_layout)
         self.update_style()
 
-    def set_selected(self, selected: bool):
+    def set_selected(self, selected: bool) -> None:
         self.selected = selected
         self.update_style()
 
-    def update_style(self):
+    def update_style(self) -> None:
         if self.selected:
             self.setStyleSheet("""
                 QFrame#sharedFileCard {
@@ -2202,10 +1983,9 @@ class SharedFileCard(QFrame):
                 }
             """)
 
-    def mousePressEvent(self, event):
+    def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton:
             self.clicked.emit(self.file_id)
-
         super().mousePressEvent(event)
 
 
@@ -2214,16 +1994,15 @@ class FileTransferPage(QWidget):
     def __init__(self):
         super().__init__()
 
-        self.progress_label = None
         self.start_button = None
         self.send_button = None
         self.qr_label = None
         self.scroll_area = None
         self.grid_container = None
         self.grid_layout = None
-        self.result_label = None
-        self.progress_bar = None
         self.directory_input = None
+        self.upload_status_label = None
+        self.upload_progress_bar = None
         self.copy_button = None
         self.address_input = None
         self.stop_button = None
@@ -2231,17 +2010,17 @@ class FileTransferPage(QWidget):
 
         self.save_directory = str(Path.home() / "Downloads")
 
-        self.shared_files = {}
-        self.selected_file_id = None
-        self.file_cards = {}
-        self.transfer_server = None
+        self.shared_files: dict[str, Path] = {}
+        self.selected_file_id: str | None = None
+        self.file_cards: dict[str, SharedFileCard] = {}
+        self.transfer_server: FileTransferServer | None = None
 
-        self.progress_widgets = {}
-        self.transfer_progress = {}
+        self.progress_widgets: dict[str, RoundedProgressBar] = {}
+        self.transfer_progress: dict[str, dict[str, Any]] = {}
 
         self.setup_ui()
 
-    def setup_ui(self):
+    def setup_ui(self) -> None:
         self.setStyleSheet("""
             QWidget {
                 background-color: transparent;
@@ -2349,9 +2128,7 @@ class FileTransferPage(QWidget):
         address_layout.setSpacing(0)
 
         access_title = QLabel("手机扫码访问")
-        access_title.setStyleSheet(
-            "font-size: 15px; font-weight: bold;"
-        )
+        access_title.setStyleSheet("font-size: 15px; font-weight: bold;")
 
         self.server_status = QLabel("服务尚未启动")
         self.server_status.setStyleSheet("color: #94a3b8;")
@@ -2402,9 +2179,7 @@ class FileTransferPage(QWidget):
         shared_title_layout = QHBoxLayout()
 
         shared_title = QLabel("电脑共享文件")
-        shared_title.setStyleSheet(
-            "font-size: 15px; font-weight: bold;"
-        )
+        shared_title.setStyleSheet("font-size: 15px; font-weight: bold;")
 
         add_button = QPushButton("添加文件")
         add_button.clicked.connect(self.add_shared_files)
@@ -2426,10 +2201,7 @@ class FileTransferPage(QWidget):
         shared_layout.addLayout(shared_title_layout)
 
         self.grid_container = QWidget()
-        self.grid_container.setSizePolicy(
-            QSizePolicy.Expanding,
-            QSizePolicy.Preferred
-        )
+        self.grid_container.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
         self.grid_layout = QGridLayout(self.grid_container)
         self.grid_layout.setContentsMargins(0, 0, 0, 0)
@@ -2491,15 +2263,11 @@ class FileTransferPage(QWidget):
         )
 
         self.scroll_area.setMinimumHeight(visible_height)
-        self.scroll_area.setSizePolicy(
-            QSizePolicy.Expanding,
-            QSizePolicy.Expanding
-        )
+        self.scroll_area.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
         self.scroll_area.verticalScrollBar().rangeChanged.connect(
             self.update_scrollbar_spacing
         )
-
         self.update_scrollbar_spacing(
             self.scroll_area.verticalScrollBar().minimum(),
             self.scroll_area.verticalScrollBar().maximum()
@@ -2515,10 +2283,16 @@ class FileTransferPage(QWidget):
         directory_layout.setContentsMargins(18, 16, 18, 16)
         directory_layout.setSpacing(10)
 
+        directory_top_layout = QHBoxLayout()
         directory_title = QLabel("手机文件接收目录")
-        directory_title.setStyleSheet(
-            "font-size: 15px; font-weight: bold;"
-        )
+        directory_title.setStyleSheet("font-size: 15px; font-weight: bold;")
+
+        self.upload_status_label = QLabel("暂无手机上传任务")
+        self.upload_status_label.setStyleSheet("color: #64748b; font-size: 12px;")
+
+        directory_top_layout.addWidget(directory_title)
+        directory_top_layout.addStretch(1)
+        directory_top_layout.addWidget(self.upload_status_label)
 
         path_layout = QHBoxLayout()
 
@@ -2526,34 +2300,34 @@ class FileTransferPage(QWidget):
         self.directory_input.setReadOnly(True)
 
         directory_button = QPushButton("选择目录")
-        directory_button.clicked.connect(
-            self.select_save_directory
-        )
+        directory_button.clicked.connect(self.select_save_directory)
 
         view_directory_button = QPushButton("查看文件")
-        view_directory_button.clicked.connect(
-            self.open_save_directory
-        )
+        view_directory_button.clicked.connect(self.open_save_directory)
 
         path_layout.addWidget(self.directory_input)
         path_layout.addWidget(directory_button)
         path_layout.addWidget(view_directory_button)
 
-        directory_layout.addWidget(directory_title)
+        self.upload_progress_bar = QProgressBar()
+        self.upload_progress_bar.setRange(0, 100)
+        self.upload_progress_bar.setValue(0)
+        self.upload_progress_bar.setTextVisible(False)
+        self.upload_progress_bar.hide()
+
+        directory_layout.addLayout(directory_top_layout)
         directory_layout.addLayout(path_layout)
+        directory_layout.addWidget(self.upload_progress_bar)
 
         main_layout.addWidget(directory_card)
 
-        # 已移除最下方的传输状态区域
-
-    def update_scrollbar_spacing(self, _min_val: int, max_val: int):
+    def update_scrollbar_spacing(self, _min_val: int, max_val: int) -> None:
         if not self.grid_layout:
             return
-
         right_spacing = 10 if max_val > 0 else 0
         self.grid_layout.setContentsMargins(0, 0, right_spacing, 0)
 
-    def start_server(self):
+    def start_server(self) -> None:
         if self.transfer_server:
             return
 
@@ -2561,36 +2335,19 @@ class FileTransferPage(QWidget):
             server = FileTransferServer(self.save_directory)
             server.set_shared_files(self.shared_files)
 
-            server.signals.upload_progress.connect(
-                self.update_upload_progress
-            )
-
-            server.signals.upload_finished.connect(
-                self.handle_upload_finished
-            )
-
-            server.signals.send_progress.connect(
-                self.update_send_progress
-            )
-
-            server.signals.send_finished.connect(
-                self.handle_send_finished
-            )
-
-            server.signals.transfer_finished.connect(
-                self.handle_transfer_finished
-            )
+            server.signals.upload_progress.connect(self.update_upload_progress)
+            server.signals.upload_finished.connect(self.handle_upload_finished)
+            server.signals.send_progress.connect(self.update_send_progress)
+            server.signals.send_finished.connect(self.handle_send_finished)
+            server.signals.transfer_finished.connect(self.handle_transfer_finished)
 
             server.start()
-
             self.transfer_server = server
 
             self.address_input.setText(server.address)
-
             self.server_status.setText(
                 f"服务运行中 · {server.local_ip}:{TRANSFER_PORT}"
             )
-
             self.server_status.setStyleSheet("color: #16a34a;")
 
             self.start_button.setEnabled(False)
@@ -2601,14 +2358,13 @@ class FileTransferPage(QWidget):
 
         except Exception as e:
             self.transfer_server = None
-
             QMessageBox.warning(
                 self,
                 "启动失败",
                 f"无法启动文件传输服务：\n{e}"
             )
 
-    def stop_server(self):
+    def stop_server(self) -> None:
         if not self.transfer_server:
             return
 
@@ -2616,7 +2372,6 @@ class FileTransferPage(QWidget):
         self.transfer_server = None
 
         self.address_input.clear()
-
         self.server_status.setText("服务已停止")
         self.server_status.setStyleSheet("color: #94a3b8;")
 
@@ -2636,13 +2391,12 @@ class FileTransferPage(QWidget):
 
         self.refresh_shared_list()
 
-    def generate_qr_code(self, address):
+    def generate_qr_code(self, address: str) -> None:
         try:
             import io
             import qrcode
 
             qr = qrcode.make(address)
-
             buffer = io.BytesIO()
             qr.save(buffer, format="PNG")
 
@@ -2665,44 +2419,32 @@ class FileTransferPage(QWidget):
         except (OSError, ValueError, TypeError):
             self.qr_label.setText("二维码生成失败")
 
-    def copy_address(self):
+    def copy_address(self) -> None:
         address = self.address_input.text().strip()
-
         if not address:
-            QMessageBox.information(
-                self,
-                "提示",
-                "请先启动传输服务"
-            )
+            QMessageBox.information(self, "提示", "请先启动传输服务")
             return
-
-        from PySide6.QtWidgets import QApplication
-
         QApplication.clipboard().setText(address)
 
-    def add_shared_files(self):
+    def add_shared_files(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
             self,
             "选择要共享给手机的文件",
             "",
             "所有文件 (*.*)"
         )
-
         if not files:
             return
 
         for file in files:
             path = Path(file).resolve()
-
             if not path.is_file():
                 continue
-
             if any(existing == path for existing in self.shared_files.values()):
                 continue
 
             file_id = uuid.uuid4().hex
             self.shared_files[file_id] = path
-
             self.transfer_progress[file_id] = {
                 "current": 0,
                 "total": 0,
@@ -2712,26 +2454,20 @@ class FileTransferPage(QWidget):
         self.refresh_shared_list()
         self.update_server_shared_files()
 
-    def on_file_card_clicked(self, file_id: str):
+    def on_file_card_clicked(self, file_id: str) -> None:
         self.selected_file_id = file_id
-
         for cid, card in self.file_cards.items():
             card.set_selected(cid == file_id)
 
-    def remove_shared_file(self):
+    def remove_shared_file(self) -> None:
         if (
                 not self.selected_file_id
                 or self.selected_file_id not in self.shared_files
         ):
-            QMessageBox.information(
-                self,
-                "提示",
-                "请先选择要移除的文件"
-            )
+            QMessageBox.information(self, "提示", "请先选择要移除的文件")
             return
 
         file_id = self.selected_file_id
-
         self.shared_files.pop(file_id, None)
         self.transfer_progress.pop(file_id, None)
         self.selected_file_id = None
@@ -2739,14 +2475,13 @@ class FileTransferPage(QWidget):
         self.refresh_shared_list()
         self.update_server_shared_files()
 
-    def refresh_shared_list(self):
+    def refresh_shared_list(self) -> None:
         if not self.grid_layout:
             return
 
         while self.grid_layout.count():
             item = self.grid_layout.takeAt(0)
             widget = item.widget()
-
             if widget is not None:
                 widget.deleteLater()
 
@@ -2757,7 +2492,6 @@ class FileTransferPage(QWidget):
             self.selected_file_id = None
 
         items = list(self.shared_files.items())
-
         total_rows = max(
             VISIBLE_GRID_ROWS,
             (len(items) + GRID_COLUMNS - 1) // GRID_COLUMNS
@@ -2771,37 +2505,27 @@ class FileTransferPage(QWidget):
             col = idx % GRID_COLUMNS
 
             try:
-                file_size = path.stat().st_size
-                size_text = format_size(file_size)
+                size_text = format_size(path.stat().st_size)
             except OSError:
                 size_text = "文件不可用"
 
-            card = SharedFileCard(
-                file_id,
-                path.name,
-                size_text,
-                self.grid_container
-            )
-
+            card = SharedFileCard(file_id, path.name, size_text, self.grid_container)
             card.set_selected(file_id == self.selected_file_id)
             card.clicked.connect(self.on_file_card_clicked)
 
             self.grid_layout.addWidget(card, row, col)
-
             self.file_cards[file_id] = card
             self.progress_widgets[file_id] = card.progress_bar
 
             if file_id in self.transfer_progress:
                 self.apply_progress_state(file_id)
 
-    def apply_progress_state(self, file_id):
+    def apply_progress_state(self, file_id: str) -> None:
         progress_bar = self.progress_widgets.get(file_id)
-
         if not progress_bar:
             return
 
         state = self.transfer_progress.get(file_id)
-
         if not state:
             return
 
@@ -2809,57 +2533,35 @@ class FileTransferPage(QWidget):
         total = state["total"]
         status = state["status"]
 
-        percent = (
-            int(current * 100 / total)
-            if total > 0 else 0
-        )
-
+        percent = int(current * 100 / total) if total > 0 else 0
         progress_bar.setValue(percent)
 
         if status == "success":
             progress_bar.setValue(100)
             progress_bar.set_progress_style("#16a34a", "#ffffff")
-
         elif status == "failed":
             progress_bar.set_progress_style("#dc2626", "#ffffff")
-
         elif status == "sending":
             progress_bar.set_progress_style("#2563eb", "#ffffff")
-
         else:
             progress_bar.set_progress_style("#cbd5e1", "#475569")
 
-    def update_server_shared_files(self):
+    def update_server_shared_files(self) -> None:
         if self.transfer_server:
-            self.transfer_server.set_shared_files(
-                self.shared_files
-            )
+            self.transfer_server.set_shared_files(self.shared_files)
 
-    def start_transfer(self):
+    def start_transfer(self) -> None:
         if not self.transfer_server:
-            QMessageBox.information(
-                self,
-                "提示",
-                "请先启动传输服务"
-            )
+            QMessageBox.information(self, "提示", "请先启动传输服务")
             return
 
         if not self.shared_files:
-            QMessageBox.information(
-                self,
-                "提示",
-                "请先添加文件"
-            )
+            QMessageBox.information(self, "提示", "请先添加文件")
             return
 
         success, message = self.transfer_server.start_transfer()
-
         if not success:
-            QMessageBox.information(
-                self,
-                "无法开始传输",
-                message
-            )
+            QMessageBox.information(self, "无法开始传输", message)
             return
 
         for file_id in self.shared_files:
@@ -2868,12 +2570,11 @@ class FileTransferPage(QWidget):
                 "total": 0,
                 "status": "waiting"
             }
-
             self.apply_progress_state(file_id)
 
         self.send_button.setEnabled(False)
 
-    def update_send_progress(self, file_id, current, total):
+    def update_send_progress(self, file_id: str, current: int, total: int) -> None:
         if file_id not in self.shared_files:
             return
 
@@ -2882,15 +2583,13 @@ class FileTransferPage(QWidget):
             "total": total,
             "status": "sending"
         }
-
         self.apply_progress_state(file_id)
 
-    def handle_send_finished(self, file_id, success, message):
+    def handle_send_finished(self, file_id: str, success: bool, message: str) -> None:
         if file_id not in self.shared_files:
             return
 
         state = self.transfer_progress.get(file_id, {})
-
         current = state.get("current", 0)
         total = state.get("total", 0)
 
@@ -2909,24 +2608,39 @@ class FileTransferPage(QWidget):
 
         self.apply_progress_state(file_id)
 
-    def handle_transfer_finished(self, success, message):
-        self.send_button.setEnabled(
-            self.transfer_server is not None
-        )
+    def handle_transfer_finished(self, success: bool, message: str) -> None:
+        self.send_button.setEnabled(self.transfer_server is not None)
 
-    def update_upload_progress(self, filename, current, total):
-        pass
+    def update_upload_progress(self, filename: str, current: int, total: int) -> None:
+        if self.upload_progress_bar:
+            self.upload_progress_bar.show()
+            percent = int(current * 100 / total) if total > 0 else 0
+            self.upload_progress_bar.setValue(percent)
 
-    def handle_upload_finished(self, filename, success, message):
-        pass
+        if self.upload_status_label:
+            self.upload_status_label.setText(
+                f"正在接收：{filename} ({format_size(current)} / {format_size(total)})"
+            )
+            self.upload_status_label.setStyleSheet("color: #2563eb; font-size: 12px;")
 
-    def select_save_directory(self):
+    def handle_upload_finished(self, filename: str, success: bool, message: str) -> None:
+        if self.upload_progress_bar:
+            self.upload_progress_bar.setValue(100 if success else 0)
+
+        if self.upload_status_label:
+            if success:
+                self.upload_status_label.setText(f"已接收：{filename}")
+                self.upload_status_label.setStyleSheet("color: #16a34a; font-size: 12px;")
+            else:
+                self.upload_status_label.setText(f"接收失败（{filename}）：{message}")
+                self.upload_status_label.setStyleSheet("color: #dc2626; font-size: 12px;")
+
+    def select_save_directory(self) -> None:
         directory = QFileDialog.getExistingDirectory(
             self,
             "选择手机文件接收目录",
             self.save_directory
         )
-
         if not directory:
             return
 
@@ -2936,16 +2650,11 @@ class FileTransferPage(QWidget):
         if self.transfer_server:
             self.transfer_server.save_directory = Path(directory)
 
-    def open_save_directory(self):
+    def open_save_directory(self) -> None:
         directory = Path(self.save_directory)
-
         try:
             directory.mkdir(parents=True, exist_ok=True)
-
-            QDesktopServices.openUrl(
-                QUrl.fromLocalFile(str(directory.resolve()))
-            )
-
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory.resolve())))
         except OSError as e:
             QMessageBox.warning(
                 self,
@@ -2953,6 +2662,6 @@ class FileTransferPage(QWidget):
                 f"无法打开接收目录：\n{e}"
             )
 
-    def closeEvent(self, event):
+    def closeEvent(self, event) -> None:
         self.stop_server()
         super().closeEvent(event)
