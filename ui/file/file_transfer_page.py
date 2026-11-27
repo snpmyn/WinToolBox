@@ -40,8 +40,6 @@ GRID_COL_SPACING = 12
 GRID_ROW_SPACING = 12
 GRID_ROW_HEIGHT = 76
 
-# WebSocket 心跳及任务等待参数
-HEARTBEAT_INTERVAL = 15
 DOWNLOAD_START_TIMEOUT = 30
 DOWNLOAD_TIMEOUT = 3600
 
@@ -608,8 +606,8 @@ class FileTransferServer:
                     return
 
                 accept_source = (
-                    websocket_key
-                    + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+                        websocket_key
+                        + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
                 )
 
                 accept_value = base64.b64encode(
@@ -707,19 +705,6 @@ class FileTransferServer:
                     return
 
                 message_type = message.get("type")
-
-                # 浏览器 WebSocket API 不支持发送 ping opcode，
-                # 因此这里使用应用层 heartbeat / heartbeat_ack。
-                if message_type == "heartbeat":
-                    try:
-                        client.send_text({
-                            "type": "heartbeat_ack",
-                            "timestamp": message.get("timestamp")
-                        })
-                    except (OSError, ConnectionError):
-                        pass
-
-                    return
 
                 if message_type != "download_unavailable":
                     return
@@ -890,8 +875,8 @@ class FileTransferServer:
     def has_mobile_client(self):
         with self.mobile_client_lock:
             return (
-                self.mobile_client is not None
-                and not self.mobile_client.closed
+                    self.mobile_client is not None
+                    and not self.mobile_client.closed
             )
 
     def set_shared_files(self, files):
@@ -1403,9 +1388,6 @@ const IS_WECHAT = /MicroMessenger/i.test(navigator.userAgent);
 
 let websocket = null;
 let reconnectTimer = null;
-let heartbeatTimer = null;
-let heartbeatTimeoutTimer = null;
-let lastHeartbeatAck = 0;
 let socketGeneration = 0;
 
 // 每个下载任务独立管理，不再使用单个 currentFile
@@ -1441,62 +1423,6 @@ function setConnectionStatus(text, connected) {
     } else {
         connectionDot.classList.remove("connected");
     }
-}
-
-
-function stopHeartbeat() {
-    if (heartbeatTimer) {
-        clearInterval(heartbeatTimer);
-        heartbeatTimer = null;
-    }
-
-    if (heartbeatTimeoutTimer) {
-        clearTimeout(heartbeatTimeoutTimer);
-        heartbeatTimeoutTimer = null;
-    }
-}
-
-
-function startHeartbeat(ws, generation) {
-    stopHeartbeat();
-
-    lastHeartbeatAck = Date.now();
-
-    heartbeatTimer = setInterval(function() {
-
-        if (
-            websocket !== ws ||
-            generation !== socketGeneration ||
-            ws.readyState !== WebSocket.OPEN
-        ) {
-            return;
-        }
-
-        const now = Date.now();
-
-        // 超过 45 秒没有收到服务端 ACK，主动断开重连
-        if (now - lastHeartbeatAck > 45000) {
-            try {
-                ws.close();
-            } catch (e) {
-            }
-
-            return;
-        }
-
-        try {
-            ws.send(JSON.stringify({
-                type: "heartbeat",
-                timestamp: now
-            }));
-        } catch (e) {
-            try {
-                ws.close();
-            } catch (error) {
-            }
-        }
-
-    }, 15000);
 }
 
 
@@ -1554,8 +1480,6 @@ function connectReceiver() {
                 : "已连接电脑，等待接收文件",
             true
         );
-
-        startHeartbeat(ws, generation);
     };
 
     ws.onmessage = function(event) {
@@ -1576,11 +1500,6 @@ function connectReceiver() {
         try {
             message = JSON.parse(event.data);
         } catch (e) {
-            return;
-        }
-
-        if (message.type === "heartbeat_ack") {
-            lastHeartbeatAck = Date.now();
             return;
         }
 
@@ -1610,8 +1529,6 @@ function connectReceiver() {
         }
 
         websocket = null;
-
-        stopHeartbeat();
 
         setConnectionStatus("连接断开，正在重连...", false);
 
@@ -2568,9 +2485,9 @@ class FileTransferPage(QWidget):
         """)
 
         visible_height = (
-            VISIBLE_GRID_ROWS * GRID_ROW_HEIGHT
-            + (VISIBLE_GRID_ROWS - 1) * GRID_ROW_SPACING
-            + 4
+                VISIBLE_GRID_ROWS * GRID_ROW_HEIGHT
+                + (VISIBLE_GRID_ROWS - 1) * GRID_ROW_SPACING
+                + 4
         )
 
         self.scroll_area.setMinimumHeight(visible_height)
@@ -2803,8 +2720,8 @@ class FileTransferPage(QWidget):
 
     def remove_shared_file(self):
         if (
-            not self.selected_file_id
-            or self.selected_file_id not in self.shared_files
+                not self.selected_file_id
+                or self.selected_file_id not in self.shared_files
         ):
             QMessageBox.information(
                 self,
