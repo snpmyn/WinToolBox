@@ -141,6 +141,8 @@ def format_size(size: float | int) -> str:
 
 
 class TransferSignals(QObject):
+    client_status_changed = Signal(bool)
+
     upload_progress = Signal(str, int, int)
     upload_finished = Signal(str, bool, str)
 
@@ -217,6 +219,7 @@ class FileTransferServer:
 
         self.transfer_lock = threading.Lock()
         self.transfer_running = False
+        self.stop_event = threading.Event()
 
         self.download_lock = threading.Lock()
         self.active_downloads: dict[str, dict[str, Any]] = {}
@@ -225,6 +228,7 @@ class FileTransferServer:
         self.address = f"http://{self.local_ip}:{TRANSFER_PORT}/?token={self.token}"
 
     def start(self) -> None:
+        self.stop_event.clear()
         handler = self.create_handler()
 
         class ReusableThreadingHTTPServer(ThreadingHTTPServer):
@@ -238,7 +242,7 @@ class FileTransferServer:
 
         self.server_thread = threading.Thread(
             target=self.http_server.serve_forever,
-            kwargs={"poll_interval": 0.25},
+            kwargs={"poll_interval": 0.2},
             daemon=True
         )
         self.server_thread.start()
@@ -257,6 +261,7 @@ class FileTransferServer:
             with self.mobile_client_lock:
                 if self.mobile_client is client:
                     self.mobile_client = None
+                    self.signals.client_status_changed.emit(False)
             client.close()
             return False
 
@@ -311,6 +316,10 @@ class FileTransferServer:
                 return secrets.compare_digest(token, transfer_server.token)
 
             def do_GET(self) -> None:
+                if transfer_server.stop_event.is_set():
+                    self.close_connection = True
+                    return
+
                 parsed = urlparse(self.path)
                 query = parse_qs(parsed.query)
 
@@ -403,6 +412,8 @@ class FileTransferServer:
 
                     with open(file_path, "rb") as file:
                         while True:
+                            if transfer_server.stop_event.is_set():
+                                break
                             data = file.read(BUFFER_SIZE)
                             if not data:
                                 break
@@ -413,6 +424,11 @@ class FileTransferServer:
                     self.close_connection = True
 
             def download_to_mobile(self, file_id: str, download_id: str) -> None:
+                if transfer_server.stop_event.is_set():
+                    self.send_error(503, "服务已停止")
+                    self.close_connection = True
+                    return
+
                 if not download_id:
                     self.send_error(400, "下载任务无效")
                     self.close_connection = True
@@ -481,6 +497,9 @@ class FileTransferServer:
 
                     with open(file_path, "rb") as file:
                         while True:
+                            if transfer_server.stop_event.is_set():
+                                raise ConnectionError("服务已停止")
+
                             data = file.read(BUFFER_SIZE)
                             if not data:
                                 break
@@ -493,6 +512,9 @@ class FileTransferServer:
                             if is_done or (now - last_notify_time) >= PROGRESS_NOTIFY_INTERVAL:
                                 self.wfile.flush()
                                 last_notify_time = now
+
+                                if transfer_server.stop_event.is_set():
+                                    raise ConnectionError("服务已停止")
 
                                 with transfer_server.download_lock:
                                     task["current"] = received
@@ -531,7 +553,7 @@ class FileTransferServer:
                     task["event"].set()
                     self.close_connection = True
 
-                    if not success:
+                    if not success and not transfer_server.stop_event.is_set():
                         transfer_server.send_mobile_message({
                             "type": "file_error",
                             "id": file_id,
@@ -542,6 +564,10 @@ class FileTransferServer:
                         })
 
             def handle_websocket(self) -> None:
+                if transfer_server.stop_event.is_set():
+                    self.close_connection = True
+                    return
+
                 if self.headers.get("Upgrade", "").lower() != "websocket":
                     self.send_error(400, "WebSocket 升级请求无效")
                     self.close_connection = True
@@ -587,11 +613,12 @@ class FileTransferServer:
             def receive_websocket_frames(self, client: WebSocketClient) -> None:
                 connection = self.connection
 
-                while not client.closed:
+                while not client.closed and not transfer_server.stop_event.is_set():
                     try:
                         first = self.recv_exact(connection, 2)
                     except socket.timeout:
-                        # 周期性发送心跳，避免 NAT/路由器空闲回收连接
+                        if transfer_server.stop_event.is_set():
+                            break
                         client.send_ping(b"hb")
                         continue
 
@@ -675,6 +702,11 @@ class FileTransferServer:
                 return bytes(data)
 
             def do_POST(self) -> None:
+                if transfer_server.stop_event.is_set():
+                    self.send_error(503, "服务已停止")
+                    self.close_connection = True
+                    return
+
                 parsed = urlparse(self.path)
                 query = parse_qs(parsed.query)
 
@@ -710,6 +742,9 @@ class FileTransferServer:
 
                     with open(temp_path, "wb") as file:
                         while received < file_size:
+                            if transfer_server.stop_event.is_set():
+                                raise ConnectionError("服务已停止")
+
                             data = self.rfile.read(min(BUFFER_SIZE, file_size - received))
                             if not data:
                                 raise ConnectionError("上传中断")
@@ -725,6 +760,9 @@ class FileTransferServer:
                                     received,
                                     file_size
                                 )
+
+                    if transfer_server.stop_event.is_set():
+                        raise ConnectionError("服务已停止")
 
                     file.flush()
                     os.replace(temp_path, target)
@@ -758,6 +796,10 @@ class FileTransferServer:
         return RequestHandler
 
     def register_mobile_client(self, client: WebSocketClient) -> None:
+        if self.stop_event.is_set():
+            client.close()
+            return
+
         with self.mobile_client_lock:
             old_client = self.mobile_client
             self.mobile_client = client
@@ -765,13 +807,20 @@ class FileTransferServer:
         if old_client and old_client is not client:
             old_client.close()
 
+        self.signals.client_status_changed.emit(True)
         self.send_download_snapshot(client)
 
     def unregister_mobile_client(self, client: WebSocketClient) -> None:
+        notify_disconnected = False
         with self.mobile_client_lock:
             if self.mobile_client is client:
                 self.mobile_client = None
+                notify_disconnected = True
+
         client.close()
+
+        if notify_disconnected and not self.stop_event.is_set():
+            self.signals.client_status_changed.emit(False)
 
     def has_mobile_client(self) -> bool:
         with self.mobile_client_lock:
@@ -785,6 +834,9 @@ class FileTransferServer:
             self.shared_files = dict(files)
 
     def start_transfer(self) -> tuple[bool, str]:
+        if self.stop_event.is_set():
+            return False, "服务已停止，请先启动服务"
+
         if not self.has_mobile_client():
             return False, "手机尚未连接，请先使用手机扫码打开页面"
 
@@ -814,7 +866,15 @@ class FileTransferServer:
         failed_count = 0
 
         try:
+            self.send_mobile_message({
+                "type": "transfer_start",
+                "total_files": len(files),
+            })
+
             for file_id, file_path in files:
+                if self.stop_event.is_set():
+                    break
+
                 download_id = uuid.uuid4().hex
 
                 try:
@@ -847,7 +907,7 @@ class FileTransferServer:
 
                     self.signals.send_progress.emit(file_id, 0, file_size)
 
-                    self.send_mobile_message({
+                    sent = self.send_mobile_message({
                         "type": "file_start",
                         "id": file_id,
                         "download_id": download_id,
@@ -856,7 +916,13 @@ class FileTransferServer:
                         "download_url": download_url
                     })
 
+                    if not sent and self.stop_event.is_set():
+                        raise RuntimeError("服务已停止")
+
                     started = task["started_event"].wait(timeout=DOWNLOAD_START_TIMEOUT)
+                    if self.stop_event.is_set():
+                        raise RuntimeError("服务已停止")
+
                     if not started:
                         if task["event"].is_set():
                             raise RuntimeError(task["message"])
@@ -865,6 +931,9 @@ class FileTransferServer:
                         )
 
                     completed = task["event"].wait(timeout=DOWNLOAD_TIMEOUT)
+                    if self.stop_event.is_set():
+                        raise RuntimeError("服务已停止")
+
                     if not completed:
                         raise TimeoutError("文件传输超时")
 
@@ -882,32 +951,37 @@ class FileTransferServer:
                     self.signals.send_finished.emit(file_id, True, "发送完成")
                     success_count += 1
 
-                    # 多文件场景下短暂间隔，减少部分手机浏览器并发/连续下载拦截
-                    time.sleep(0.25)
+                    # 可中断的短间隔，防止多文件连续触发下载被手机浏览器拦截
+                    if self.stop_event.wait(timeout=0.25):
+                        break
 
                 except Exception as e:
-                    self.signals.send_finished.emit(file_id, False, str(e))
+                    err_msg = "服务已停止" if self.stop_event.is_set() else str(e)
+                    self.signals.send_finished.emit(file_id, False, err_msg)
                     failed_count += 1
 
-                    self.send_mobile_message({
-                        "type": "file_error",
-                        "id": file_id,
-                        "download_id": download_id,
-                        "message": str(e)
-                    })
+                    if not self.stop_event.is_set():
+                        self.send_mobile_message({
+                            "type": "file_error",
+                            "id": file_id,
+                            "download_id": download_id,
+                            "message": err_msg
+                        })
 
                 finally:
                     with self.download_lock:
                         self.active_downloads.pop(download_id, None)
 
-            self.send_mobile_message({
-                "type": "transfer_end",
-                "success": success_count,
-                "failed": failed_count,
-            })
-
-            message = f"传输结束：成功 {success_count} 个，失败 {failed_count} 个"
-            self.signals.transfer_finished.emit(failed_count == 0, message)
+            if not self.stop_event.is_set():
+                self.send_mobile_message({
+                    "type": "transfer_end",
+                    "success": success_count,
+                    "failed": failed_count,
+                })
+                message = f"传输结束：成功 {success_count} 个，失败 {failed_count} 个"
+                self.signals.transfer_finished.emit(failed_count == 0, message)
+            else:
+                self.signals.transfer_finished.emit(False, "服务已停止，传输已中断")
 
         except Exception as e:
             self.signals.transfer_finished.emit(False, f"传输失败：{e}")
@@ -917,11 +991,24 @@ class FileTransferServer:
                 self.transfer_running = False
 
     def stop(self) -> None:
+        self.stop_event.set()
+
+        with self.transfer_lock:
+            self.transfer_running = False
+
+        # 先向手机发送明确停止通知，再关闭 WebSocket 连接
         with self.mobile_client_lock:
             client = self.mobile_client
             self.mobile_client = None
 
-        if client:
+        if client and not client.closed:
+            try:
+                client.send_text({
+                    "type": "server_stopped",
+                    "message": "电脑端已停止传输服务"
+                })
+            except (OSError, ConnectionError, RuntimeError):
+                pass
             client.close()
 
         with self.download_lock:
@@ -929,19 +1016,24 @@ class FileTransferServer:
 
         for task in tasks:
             task["success"] = False
-            task["message"] = "服务已停止"
+            task["message"] = "电脑端已停止服务"
             task["status"] = "failed"
             task["event"].set()
             task["started_event"].set()
 
-        if self.http_server:
-            self.http_server.shutdown()
-            self.http_server.server_close()
-            self.http_server = None
+        server = self.http_server
+        self.http_server = None
+        if server:
+            try:
+                server.shutdown()
+                server.server_close()
+            except OSError:
+                pass
 
-        if self.server_thread:
-            self.server_thread.join(timeout=2)
-            self.server_thread = None
+        thread = self.server_thread
+        self.server_thread = None
+        if thread and thread.is_alive():
+            thread.join(timeout=2)
 
 
 MOBILE_HTML = r"""
@@ -1017,6 +1109,11 @@ MOBILE_HTML = r"""
 
         .upload-button:active {
             background: #1d4ed8;
+        }
+
+        .upload-button.disabled {
+            background: #94a3b8;
+            pointer-events: none;
         }
 
         input[type=file] {
@@ -1123,6 +1220,10 @@ MOBILE_HTML = r"""
             background: #16a34a;
         }
 
+        .connection-dot.stopped {
+            background: #dc2626;
+        }
+
         .received-status {
             color: #64748b;
             font-size: 12px;
@@ -1193,7 +1294,7 @@ MOBILE_HTML = r"""
 
         <div class="card-title">手机发送到电脑</div>
 
-        <label class="upload-button" for="fileInput">
+        <label class="upload-button" id="uploadButton" for="fileInput">
             ＋ 选择手机文件
         </label>
 
@@ -1233,6 +1334,7 @@ MOBILE_HTML = r"""
 const TOKEN = __TOKEN__;
 
 const fileInput = document.getElementById("fileInput");
+const uploadButton = document.getElementById("uploadButton");
 const progress = document.getElementById("progress");
 const progressInner = document.getElementById("progressInner");
 const uploadStatus = document.getElementById("uploadStatus");
@@ -1249,6 +1351,7 @@ let reconnectTimer = null;
 let heartbeatTimer = null;
 let reconnectDelay = 800;
 let socketGeneration = 0;
+let serverStopped = false;
 
 const receiveTasks = new Map();
 
@@ -1272,12 +1375,18 @@ function formatSize(size) {
 }
 
 
-function setConnectionStatus(text, connected) {
+function setConnectionStatus(text, state) {
     connectionStatus.textContent = text;
-    if (connected) {
+    connectionDot.classList.remove("connected", "stopped");
+
+    if (state === "connected") {
         connectionDot.classList.add("connected");
+        uploadButton.classList.remove("disabled");
+    } else if (state === "stopped") {
+        connectionDot.classList.add("stopped");
+        uploadButton.classList.add("disabled");
     } else {
-        connectionDot.classList.remove("connected");
+        uploadButton.classList.remove("disabled");
     }
 }
 
@@ -1320,7 +1429,7 @@ function startHeartbeat(ws, generation) {
 
 
 function scheduleReconnect(immediate = false) {
-    if (document.hidden) {
+    if (serverStopped || document.hidden) {
         return;
     }
 
@@ -1346,6 +1455,10 @@ function scheduleReconnect(immediate = false) {
 
 
 function connectReceiver() {
+    if (serverStopped) {
+        return;
+    }
+
     clearReconnectTimer();
 
     if (
@@ -1367,7 +1480,7 @@ function connectReceiver() {
     const generation = ++socketGeneration;
     websocket = ws;
 
-    setConnectionStatus("正在连接电脑...", false);
+    setConnectionStatus("正在连接电脑...", "connecting");
 
     ws.onopen = function() {
         if (websocket !== ws || generation !== socketGeneration) {
@@ -1379,7 +1492,7 @@ function connectReceiver() {
             IS_WECHAT
                 ? "已连接电脑，请在系统浏览器中接收文件"
                 : "已连接电脑，等待接收文件",
-            true
+            "connected"
         );
     };
 
@@ -1402,10 +1515,10 @@ function connectReceiver() {
     };
 
     ws.onerror = function() {
-        if (websocket !== ws || generation !== socketGeneration) {
+        if (websocket !== ws || generation !== socketGeneration || serverStopped) {
             return;
         }
-        setConnectionStatus("连接波动，准备重连...", false);
+        setConnectionStatus("连接波动，准备重连...", "connecting");
     };
 
     ws.onclose = function() {
@@ -1414,14 +1527,19 @@ function connectReceiver() {
             return;
         }
         websocket = null;
-        setConnectionStatus("连接已断开，正在重连...", false);
+
+        if (serverStopped) {
+            return;
+        }
+
+        setConnectionStatus("连接已断开，正在重连...", "connecting");
         scheduleReconnect(false);
     };
 }
 
 
 document.addEventListener("visibilitychange", function() {
-    if (!document.hidden) {
+    if (!document.hidden && !serverStopped) {
         if (
             !websocket ||
             (
@@ -1435,8 +1553,10 @@ document.addEventListener("visibilitychange", function() {
 });
 
 window.addEventListener("online", function() {
-    reconnectDelay = 800;
-    scheduleReconnect(true);
+    if (!serverStopped) {
+        reconnectDelay = 800;
+        scheduleReconnect(true);
+    }
 });
 
 
@@ -1593,7 +1713,7 @@ function startAutomaticDownload(message) {
     if (IS_WECHAT) {
         task.started = true;
         updateReceiveStatus(task, "failed", "请在系统浏览器中打开页面");
-        setConnectionStatus("请在系统浏览器中打开此页面后重新传输", true);
+        setConnectionStatus("请在系统浏览器中打开此页面后重新传输", "connected");
         sendWebSocketMessage({
             type: "download_unavailable",
             download_id: message.download_id
@@ -1659,6 +1779,29 @@ function handleServerMessage(message) {
         return;
     }
 
+    if (message.type === "server_stopped") {
+        serverStopped = true;
+        clearReconnectTimer();
+        stopHeartbeat();
+
+        receiveTasks.forEach(function(task) {
+            if (task.status === "waiting" || task.status === "sending") {
+                updateReceiveStatus(task, "failed", "电脑端已停止服务");
+            }
+        });
+
+        setConnectionStatus(
+            "电脑端已停止服务，如需继续传输请重新扫码",
+            "stopped"
+        );
+        return;
+    }
+
+    if (message.type === "transfer_start") {
+        setConnectionStatus("电脑已开始传输，准备接收文件...", "connected");
+        return;
+    }
+
     if (message.type === "file_start") {
         startAutomaticDownload(message);
         return;
@@ -1674,7 +1817,7 @@ function handleServerMessage(message) {
         if (task) {
             updateReceiveStatus(task, "sending");
         }
-        setConnectionStatus("正在接收文件...", true);
+        setConnectionStatus("正在接收文件...", "connected");
         return;
     }
 
@@ -1694,7 +1837,7 @@ function handleServerMessage(message) {
             updateReceiveProgress(task, total, total);
             updateReceiveStatus(task, "success");
         }
-        setConnectionStatus("文件接收完成，等待下一个文件", true);
+        setConnectionStatus("文件接收完成，等待下一个文件", "connected");
         return;
     }
 
@@ -1710,7 +1853,7 @@ function handleServerMessage(message) {
             }
             updateReceiveStatus(task, "failed", message.message || "");
         }
-        setConnectionStatus("文件下载失败", true);
+        setConnectionStatus("文件下载失败", "connected");
         return;
     }
 
@@ -1718,7 +1861,7 @@ function handleServerMessage(message) {
         setConnectionStatus(
             "传输完成：成功 " + message.success +
             " 个，失败 " + message.failed + " 个",
-            true
+            "connected"
         );
         return;
     }
@@ -1726,6 +1869,12 @@ function handleServerMessage(message) {
 
 
 fileInput.addEventListener("change", async function() {
+    if (serverStopped) {
+        uploadStatus.textContent = "电脑端已停止服务，无法上传";
+        fileInput.value = "";
+        return;
+    }
+
     const files = Array.from(fileInput.files);
     if (files.length === 0) {
         return;
@@ -1735,6 +1884,10 @@ fileInput.addEventListener("change", async function() {
     let failCount = 0;
 
     for (let i = 0; i < files.length; i++) {
+        if (serverStopped) {
+            break;
+        }
+
         const file = files[i];
         progress.style.display = "block";
         progressInner.style.width = "0%";
@@ -2013,7 +2166,11 @@ class FileTransferPage(QWidget):
         self.shared_files: dict[str, Path] = {}
         self.selected_file_id: str | None = None
         self.file_cards: dict[str, SharedFileCard] = {}
+
         self.transfer_server: FileTransferServer | None = None
+        self.server_generation = 0
+        self.is_transferring = False
+        self.mobile_connected = False
 
         self.progress_widgets: dict[str, RoundedProgressBar] = {}
         self.transfer_progress: dict[str, dict[str, Any]] = {}
@@ -2061,6 +2218,11 @@ class FileTransferPage(QWidget):
                 background-color: #e2e8f0;
             }
 
+            QPushButton:disabled {
+                background-color: #f1f5f9;
+                color: #94a3b8;
+            }
+
             QPushButton#primary {
                 background-color: #2563eb;
                 color: white;
@@ -2070,9 +2232,23 @@ class FileTransferPage(QWidget):
                 background-color: #1d4ed8;
             }
 
+            QPushButton#primary:disabled {
+                background-color: #93c5fd;
+                color: #ffffff;
+            }
+
             QPushButton#danger {
                 background-color: #fef2f2;
                 color: #dc2626;
+            }
+
+            QPushButton#danger:hover {
+                background-color: #fee2e2;
+            }
+
+            QPushButton#danger:disabled {
+                background-color: #f8fafc;
+                color: #cbd5e1;
             }
 
             QLineEdit {
@@ -2151,6 +2327,7 @@ class FileTransferPage(QWidget):
         self.stop_button.clicked.connect(self.stop_server)
 
         self.copy_button = QPushButton("复制地址")
+        self.copy_button.setEnabled(False)
         self.copy_button.clicked.connect(self.copy_address)
 
         address_button_layout.addWidget(self.start_button)
@@ -2327,69 +2504,136 @@ class FileTransferPage(QWidget):
         right_spacing = 10 if max_val > 0 else 0
         self.grid_layout.setContentsMargins(0, 0, right_spacing, 0)
 
+    def _sync_control_states(self) -> None:
+        running = self.transfer_server is not None
+        self.start_button.setEnabled(not running)
+        self.stop_button.setEnabled(running)
+        self.copy_button.setEnabled(running)
+        self.send_button.setEnabled(
+            running and (not self.is_transferring) and bool(self.shared_files)
+        )
+
+    def _update_server_status_text(self) -> None:
+        if not self.transfer_server:
+            self.server_status.setText("服务已停止")
+            self.server_status.setStyleSheet("color: #94a3b8;")
+            return
+
+        endpoint = f"{self.transfer_server.local_ip}:{TRANSFER_PORT}"
+        if self.mobile_connected:
+            self.server_status.setText(f"服务运行中 · {endpoint} · 手机已连接")
+            self.server_status.setStyleSheet("color: #16a34a;")
+        else:
+            self.server_status.setText(f"服务运行中 · {endpoint} · 等待手机扫码")
+            self.server_status.setStyleSheet("color: #2563eb;")
+
     def start_server(self) -> None:
         if self.transfer_server:
             return
+
+        self.start_button.setEnabled(False)
+        self.server_generation += 1
+        gen = self.server_generation
 
         try:
             server = FileTransferServer(self.save_directory)
             server.set_shared_files(self.shared_files)
 
-            server.signals.upload_progress.connect(self.update_upload_progress)
-            server.signals.upload_finished.connect(self.handle_upload_finished)
-            server.signals.send_progress.connect(self.update_send_progress)
-            server.signals.send_finished.connect(self.handle_send_finished)
-            server.signals.transfer_finished.connect(self.handle_transfer_finished)
+            server.signals.client_status_changed.connect(
+                lambda connected, g=gen: self._on_client_status_changed(g, connected)
+            )
+            server.signals.upload_progress.connect(
+                lambda fn, cur, tot, g=gen: self.update_upload_progress(g, fn, cur, tot)
+            )
+            server.signals.upload_finished.connect(
+                lambda fn, ok, msg, g=gen: self.handle_upload_finished(g, fn, ok, msg)
+            )
+            server.signals.send_progress.connect(
+                lambda fid, cur, tot, g=gen: self.update_send_progress(g, fid, cur, tot)
+            )
+            server.signals.send_finished.connect(
+                lambda fid, ok, msg, g=gen: self.handle_send_finished(g, fid, ok, msg)
+            )
+            server.signals.transfer_finished.connect(
+                lambda ok, msg, g=gen: self.handle_transfer_finished(g, ok, msg)
+            )
 
             server.start()
             self.transfer_server = server
+            self.is_transferring = False
+            self.mobile_connected = False
+
+            for file_id in self.transfer_progress:
+                self.transfer_progress[file_id] = {
+                    "current": 0,
+                    "total": 0,
+                    "status": "waiting"
+                }
+            self.refresh_shared_list()
 
             self.address_input.setText(server.address)
-            self.server_status.setText(
-                f"服务运行中 · {server.local_ip}:{TRANSFER_PORT}"
-            )
-            self.server_status.setStyleSheet("color: #16a34a;")
-
-            self.start_button.setEnabled(False)
-            self.stop_button.setEnabled(True)
-            self.send_button.setEnabled(True)
-
+            self._update_server_status_text()
             self.generate_qr_code(server.address)
 
         except Exception as e:
             self.transfer_server = None
+            self.is_transferring = False
+            self.mobile_connected = False
+            self.server_status.setText("服务启动失败")
+            self.server_status.setStyleSheet("color: #dc2626;")
             QMessageBox.warning(
                 self,
                 "启动失败",
-                f"无法启动文件传输服务：\n{e}"
+                f"无法启动文件传输服务（端口 {TRANSFER_PORT} 可能被占用）：\n{e}"
             )
+        finally:
+            self._sync_control_states()
 
     def stop_server(self) -> None:
         if not self.transfer_server:
             return
 
-        self.transfer_server.stop()
+        # 立即递增代数，彻底屏蔽旧服务残留队列信号
+        self.server_generation += 1
+        server = self.transfer_server
         self.transfer_server = None
+        self.is_transferring = False
+        self.mobile_connected = False
+
+        self.stop_button.setEnabled(False)
+        self.send_button.setEnabled(False)
+        self.copy_button.setEnabled(False)
+
+        server.stop()
 
         self.address_input.clear()
-        self.server_status.setText("服务已停止")
-        self.server_status.setStyleSheet("color: #94a3b8;")
+        self._update_server_status_text()
 
         self.qr_label.clear()
         self.qr_label.setText("服务已停止")
 
-        self.start_button.setEnabled(True)
-        self.stop_button.setEnabled(False)
-        self.send_button.setEnabled(False)
+        for file_id, state in list(self.transfer_progress.items()):
+            if state.get("status") in ("waiting", "sending"):
+                self.transfer_progress[file_id] = {
+                    "current": state.get("current", 0),
+                    "total": state.get("total", 0),
+                    "status": "failed"
+                }
 
-        for file_id in self.transfer_progress:
-            self.transfer_progress[file_id] = {
-                "current": 0,
-                "total": 0,
-                "status": "waiting"
-            }
+        if self.upload_progress_bar and self.upload_progress_bar.isVisible():
+            if self.upload_progress_bar.value() < 100:
+                self.upload_progress_bar.hide()
+                self.upload_status_label.setText("服务已停止，未完成的接收已中断")
+                self.upload_status_label.setStyleSheet("color: #dc2626; font-size: 12px;")
 
         self.refresh_shared_list()
+        self._sync_control_states()
+
+    def _on_client_status_changed(self, generation: int, connected: bool) -> None:
+        if generation != self.server_generation or not self.transfer_server:
+            return
+        self.mobile_connected = connected
+        self._update_server_status_text()
 
     def generate_qr_code(self, address: str) -> None:
         try:
@@ -2425,6 +2669,17 @@ class FileTransferPage(QWidget):
             QMessageBox.information(self, "提示", "请先启动传输服务")
             return
         QApplication.clipboard().setText(address)
+        if self.transfer_server:
+            old_text = self.server_status.text()
+            self.server_status.setText("访问地址已复制到剪贴板")
+            self.server_status.setStyleSheet("color: #16a34a;")
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(
+                1800,
+                lambda: self._update_server_status_text()
+                if self.transfer_server and self.server_status.text() == "访问地址已复制到剪贴板"
+                else None
+            )
 
     def add_shared_files(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
@@ -2453,6 +2708,7 @@ class FileTransferPage(QWidget):
 
         self.refresh_shared_list()
         self.update_server_shared_files()
+        self._sync_control_states()
 
     def on_file_card_clicked(self, file_id: str) -> None:
         self.selected_file_id = file_id
@@ -2467,6 +2723,10 @@ class FileTransferPage(QWidget):
             QMessageBox.information(self, "提示", "请先选择要移除的文件")
             return
 
+        if self.is_transferring:
+            QMessageBox.information(self, "提示", "文件正在传输中，暂不可移除文件")
+            return
+
         file_id = self.selected_file_id
         self.shared_files.pop(file_id, None)
         self.transfer_progress.pop(file_id, None)
@@ -2474,6 +2734,7 @@ class FileTransferPage(QWidget):
 
         self.refresh_shared_list()
         self.update_server_shared_files()
+        self._sync_control_states()
 
     def refresh_shared_list(self) -> None:
         if not self.grid_layout:
@@ -2564,6 +2825,7 @@ class FileTransferPage(QWidget):
             QMessageBox.information(self, "无法开始传输", message)
             return
 
+        self.is_transferring = True
         for file_id in self.shared_files:
             self.transfer_progress[file_id] = {
                 "current": 0,
@@ -2572,9 +2834,11 @@ class FileTransferPage(QWidget):
             }
             self.apply_progress_state(file_id)
 
-        self.send_button.setEnabled(False)
+        self._sync_control_states()
 
-    def update_send_progress(self, file_id: str, current: int, total: int) -> None:
+    def update_send_progress(self, generation: int, file_id: str, current: int, total: int) -> None:
+        if generation != self.server_generation or not self.transfer_server:
+            return
         if file_id not in self.shared_files:
             return
 
@@ -2585,7 +2849,9 @@ class FileTransferPage(QWidget):
         }
         self.apply_progress_state(file_id)
 
-    def handle_send_finished(self, file_id: str, success: bool, message: str) -> None:
+    def handle_send_finished(self, generation: int, file_id: str, success: bool, message: str) -> None:
+        if generation != self.server_generation or not self.transfer_server:
+            return
         if file_id not in self.shared_files:
             return
 
@@ -2608,10 +2874,16 @@ class FileTransferPage(QWidget):
 
         self.apply_progress_state(file_id)
 
-    def handle_transfer_finished(self, success: bool, message: str) -> None:
-        self.send_button.setEnabled(self.transfer_server is not None)
+    def handle_transfer_finished(self, generation: int, success: bool, message: str) -> None:
+        if generation != self.server_generation:
+            return
+        self.is_transferring = False
+        self._sync_control_states()
 
-    def update_upload_progress(self, filename: str, current: int, total: int) -> None:
+    def update_upload_progress(self, generation: int, filename: str, current: int, total: int) -> None:
+        if generation != self.server_generation or not self.transfer_server:
+            return
+
         if self.upload_progress_bar:
             self.upload_progress_bar.show()
             percent = int(current * 100 / total) if total > 0 else 0
@@ -2623,7 +2895,10 @@ class FileTransferPage(QWidget):
             )
             self.upload_status_label.setStyleSheet("color: #2563eb; font-size: 12px;")
 
-    def handle_upload_finished(self, filename: str, success: bool, message: str) -> None:
+    def handle_upload_finished(self, generation: int, filename: str, success: bool, message: str) -> None:
+        if generation != self.server_generation or not self.transfer_server:
+            return
+
         if self.upload_progress_bar:
             self.upload_progress_bar.setValue(100 if success else 0)
 
