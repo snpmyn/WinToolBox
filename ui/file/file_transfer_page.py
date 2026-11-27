@@ -439,7 +439,7 @@ class FileTransferServer:
 
                 response = (
                     "HTTP/1.1 101 Switching Protocols\r\n"
-                    "Upgrade: Upgrade\r\n"
+                    "Upgrade: websocket\r\n"
                     "Connection: Upgrade\r\n"
                     f"Sec-WebSocket-Accept: {accept_value}\r\n"
                     "\r\n"
