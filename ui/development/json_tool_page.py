@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QHeaderView
 )
 
-from components.down_arrow_label import DownArrowLabel
+from ui.components.down_arrow_label import DownArrowLabel
 
 
 def copy_to_clipboard(content):

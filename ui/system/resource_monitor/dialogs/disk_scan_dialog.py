@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
 )
 
-from components.down_arrow_label import DownArrowLabel
+from ui.components.down_arrow_label import DownArrowLabel
 from ..managers.disk_scan_manager import DiskScanManager
 from ..utils.disk_scan_store import (
     get_root_directory,

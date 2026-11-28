@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout
 )
 
-from components.status_dot import StatusDot
+from ui.components.status_dot import StatusDot
 
 
 class ClickableCard(QFrame):

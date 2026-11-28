@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
 )
 
-from components.down_arrow_label import DownArrowLabel
+from ui.components.down_arrow_label import DownArrowLabel
 
 
 def create_card():
