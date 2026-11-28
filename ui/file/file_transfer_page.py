@@ -350,7 +350,7 @@ class FileTransferServer:
                 query = parse_qs(parsed.query)
 
                 if not self.check_token(query):
-                    self.send_error(403, "访问令牌无效")
+                    self.send_error(403, "Invalid Token")
                     self.close_connection = True
                     return
 
@@ -420,7 +420,7 @@ class FileTransferServer:
                     file_path = transfer_server.shared_files.get(file_id)
 
                 if file_path is None or not file_path.is_file():
-                    self.send_error(404, "文件不存在")
+                    self.send_error(404, "File Not Found")
                     self.close_connection = True
                     return
 
@@ -451,12 +451,12 @@ class FileTransferServer:
 
             def download_to_mobile(self, file_id: str, download_id: str) -> None:
                 if transfer_server.stop_event.is_set():
-                    self.send_error(503, "服务已停止")
+                    self.send_error(503, "Service Unavailable")
                     self.close_connection = True
                     return
 
                 if not download_id:
-                    self.send_error(400, "下载任务无效")
+                    self.send_error(400, "Invalid Download Task")
                     self.close_connection = True
                     return
 
@@ -464,7 +464,7 @@ class FileTransferServer:
                     task = transfer_server.active_downloads.get(download_id)
 
                 if task is None or task["file_id"] != file_id:
-                    self.send_error(404, "下载任务不存在")
+                    self.send_error(404, "Task Not Found")
                     self.close_connection = True
                     return
 
@@ -475,7 +475,7 @@ class FileTransferServer:
                         task["status"] = "failed"
                         task["message"] = "文件不存在"
                     task["event"].set()
-                    self.send_error(404, "文件不存在")
+                    self.send_error(404, "File Not Found")
                     self.close_connection = True
                     return
 
@@ -487,7 +487,7 @@ class FileTransferServer:
                         task["status"] = "failed"
                         task["message"] = str(e)
                     task["event"].set()
-                    self.send_error(404, "无法读取文件")
+                    self.send_error(404, "File Unreadable")
                     self.close_connection = True
                     return
 
@@ -595,14 +595,14 @@ class FileTransferServer:
                     return
 
                 if self.headers.get("Upgrade", "").lower() != "websocket":
-                    self.send_error(400, "WebSocket 升级请求无效")
+                    self.send_error(400, "Invalid WebSocket Upgrade")
                     self.close_connection = True
                     return
 
                 websocket_key: str = self.headers.get("Sec-WebSocket-Key") or ""
 
                 if not websocket_key:
-                    self.send_error(400, "WebSocket Key 无效")
+                    self.send_error(400, "Invalid WebSocket Key")
                     self.close_connection = True
                     return
 
@@ -735,7 +735,7 @@ class FileTransferServer:
 
             def do_POST(self) -> None:
                 if transfer_server.stop_event.is_set():
-                    self.send_error(503, "服务已停止")
+                    self.send_error(503, "Service Unavailable")
                     self.close_connection = True
                     return
 
@@ -748,7 +748,7 @@ class FileTransferServer:
                     return
 
                 if not self.check_token(query):
-                    self.send_error(403, "访问令牌无效")
+                    self.send_error(403, "Invalid Token")
                     self.close_connection = True
                     return
 
