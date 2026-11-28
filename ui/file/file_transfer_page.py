@@ -232,7 +232,7 @@ def safe_filename(filename: str) -> str:
     filename = os.path.basename(filename)
     filename = filename.replace("/", "_").replace("\\", "_")
 
-    invalid_chars = '<>:"|?*'
+    invalid_chars = '<gt>:""|?*'
     for char in invalid_chars:
         filename = filename.replace(char, "_")
 
@@ -1366,9 +1366,11 @@ MOBILE_HTML = r"""
         }
 
         .upload-button.disabled {
-            background: #94a3b8;
+            background: #cbd5e1;
+            color: #64748b;
             box-shadow: none;
             pointer-events: none;
+            cursor: not-allowed;
         }
 
         input[type=file] {
@@ -1393,13 +1395,22 @@ MOBILE_HTML = r"""
             transition: width .12s linear;
         }
 
+        .progress.stopped .progress-inner {
+            background: #94a3b8;
+        }
+
         .status {
             margin-top: 10px;
             color: #475569;
             font-size: 13px;
             line-height: 1.5;
-            word-break: break-all;
+            overflow-wrap: anywhere;
+            word-break: break-word;
             display: none;
+        }
+
+        .status.stopped {
+            color: #64748b;
         }
 
         .file-item {
@@ -1452,9 +1463,8 @@ MOBILE_HTML = r"""
             font-weight: 600;
             line-height: 1.25;
             color: #0f172a;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
+            overflow-wrap: anywhere;
+            word-break: break-word;
         }
 
         .file-size {
@@ -1468,20 +1478,26 @@ MOBILE_HTML = r"""
         }
 
         .empty {
-            padding: 24px 0;
+            padding: 28px 12px;
             color: #94a3b8;
             text-align: center;
             font-size: 13px;
+            line-height: 1.6;
+        }
+
+        .empty-icon {
+            font-size: 22px;
+            line-height: 1.2;
+            margin-bottom: 6px;
+            opacity: 0.85;
         }
 
         .tip {
             color: #64748b;
-            background: #f8fafc;
-            border-radius: 8px;
-            padding: 8px 11px;
             font-size: 12px;
             line-height: 1.5;
-            margin-top: 14px;
+            margin-top: 12px;
+            padding: 0 2px;
         }
 
         .connection-status {
@@ -1542,7 +1558,8 @@ MOBILE_HTML = r"""
             color: #475569;
             font-size: 12px;
             line-height: 1.5;
-            word-break: break-all;
+            overflow-wrap: anywhere;
+            word-break: break-word;
         }
 
         .receive-progress {
@@ -1674,7 +1691,7 @@ MOBILE_HTML = r"""
         <div class="card-title">电脑发送到手机</div>
 
         <div id="receivedList">
-            <div class="empty">等待电脑发送文件</div>
+            <div class="empty"><div class="empty-icon">📥</div><div>等待电脑发送文件</div></div>
         </div>
 
         <div class="tip">电脑点击「开始传输」后自动下载保存到手机</div>
@@ -1708,13 +1725,65 @@ let heartbeatTimer = null;
 let reconnectDelay = 800;
 let socketGeneration = 0;
 let serverStopped = false;
+let isUploading = false;
+let lastUploadSuccessText = "";
 
 const receiveTasks = new Map();
 
 
-function setUploadStatusText(text) {
+function formatMiddleEllipsis(text, maxLen = 28) {
+    const str = String(text || "");
+    if (str.length <= maxLen) {
+        return str;
+    }
+    const dotIdx = str.lastIndexOf(".");
+    const hasExt = dotIdx > 0 && dotIdx < str.length - 1 && (str.length - dotIdx) <= 8;
+    const ext = hasExt ? str.slice(dotIdx) : "";
+    const base = hasExt ? str.slice(0, dotIdx) : str;
+    const keepTotal = Math.max(8, maxLen - ext.length - 1);
+    const headLen = Math.ceil(keepTotal * 0.55);
+    const tailLen = Math.max(3, keepTotal - headLen);
+    if (base.length <= headLen + tailLen) {
+        return str;
+    }
+    return base.slice(0, headLen) + "…" + base.slice(-tailLen) + ext;
+}
+
+
+function syncUploadButtonState() {
+    if (serverStopped || isUploading) {
+        uploadButton.classList.add("disabled");
+        uploadButton.setAttribute("aria-disabled", "true");
+        fileInput.disabled = true;
+    } else {
+        uploadButton.classList.remove("disabled");
+        uploadButton.removeAttribute("aria-disabled");
+        fileInput.disabled = false;
+    }
+}
+
+
+function setUploadStatusText(text, isStopped = false, isSuccess = false) {
+    if (!isStopped && isSuccess && text) {
+        lastUploadSuccessText = text;
+    }
     uploadStatus.textContent = text;
+    uploadStatus.classList.toggle("stopped", Boolean(isStopped));
     uploadStatus.style.display = text ? "block" : "none";
+}
+
+
+function applyStoppedUploadUI() {
+    if (progress.style.display !== "none" && progress.style.display !== "") {
+        progress.classList.add("stopped");
+    }
+    if (isUploading) {
+        setUploadStatusText("服务已断开 · 上传已中断", true, false);
+    } else if (lastUploadSuccessText) {
+        setUploadStatusText("已断开（上次传输已完成：" + lastUploadSuccessText + "）", true, false);
+    } else if (uploadStatus.style.display === "block" && uploadStatus.textContent) {
+        setUploadStatusText("已断开 · " + uploadStatus.textContent, true, false);
+    }
 }
 
 
@@ -1778,18 +1847,14 @@ function setConnectionStatus(text, state) {
     if (state === "connected") {
         connectionDot.classList.add("connected");
         connectionBadge.classList.add("connected");
-        uploadButton.classList.remove("disabled");
     } else if (state === "warning") {
         connectionDot.classList.add("warning");
         connectionBadge.classList.add("warning");
-        uploadButton.classList.remove("disabled");
     } else if (state === "stopped") {
         connectionDot.classList.add("stopped");
         connectionBadge.classList.add("stopped");
-        uploadButton.classList.add("disabled");
-    } else {
-        uploadButton.classList.remove("disabled");
     }
+    syncUploadButtonState();
 }
 
 
@@ -2159,9 +2224,11 @@ function createReceiveTask(message) {
     const meta = document.createElement("div");
     meta.className = "file-meta";
 
+    const rawName = message.name || "未知文件";
     const name = document.createElement("div");
     name.className = "file-name";
-    name.textContent = message.name || "未知文件";
+    name.title = rawName;
+    name.textContent = formatMiddleEllipsis(rawName, 28);
 
     const size = document.createElement("div");
     size.className = "file-size";
@@ -2209,7 +2276,7 @@ function createReceiveTask(message) {
     const task = {
         id: message.id,
         downloadId: downloadId,
-        name: message.name || "未知文件",
+        name: rawName,
         size: total,
         current: 0,
         receivedBytes: 0,
@@ -2364,9 +2431,10 @@ function handleServerMessage(message) {
         });
 
         setConnectionStatus(
-            "电脑端已停止服务 · 如需继续传输请重新扫码",
+            "电脑端已断开，请刷新页面或重新连接",
             "stopped"
         );
+        applyStoppedUploadUI();
         return;
     }
 
@@ -2430,7 +2498,7 @@ function handleServerMessage(message) {
 
 fileInput.addEventListener("change", async function() {
     if (serverStopped) {
-        setUploadStatusText("电脑端已停止服务 · 无法上传");
+        setUploadStatusText("电脑端已断开，请刷新页面或重新连接", true, false);
         fileInput.value = "";
         return;
     }
@@ -2439,6 +2507,9 @@ fileInput.addEventListener("change", async function() {
     if (files.length === 0) {
         return;
     }
+
+    isUploading = true;
+    syncUploadButtonState();
 
     let okCount = 0;
     let failCount = 0;
@@ -2450,10 +2521,14 @@ fileInput.addEventListener("change", async function() {
         }
 
         const file = files[i];
+        const shortName = formatMiddleEllipsis(file.name, 26);
+        progress.classList.remove("stopped");
         progress.style.display = "block";
         progressInner.style.width = "0%";
         setUploadStatusText(
-            "正在上传 (" + (i + 1) + "/" + files.length + ")：" + file.name
+            "正在上传 (" + (i + 1) + "/" + files.length + ")：" + shortName,
+            false,
+            false
         );
 
         try {
@@ -2461,19 +2536,26 @@ fileInput.addEventListener("change", async function() {
             okCount++;
         } catch (error) {
             failCount++;
-            failedNames.push(file.name);
+            failedNames.push(shortName);
             setUploadStatusText(
-                file.name + " 上传失败：" + error.message
+                shortName + " 上传失败：" + error.message,
+                serverStopped,
+                false
             );
         }
     }
 
-    if (files.length > 1) {
+    isUploading = false;
+    syncUploadButtonState();
+
+    if (serverStopped) {
+        applyStoppedUploadUI();
+    } else if (files.length > 1) {
         let summary = "批量上传结束：成功 " + okCount + " 个，失败 " + failCount + " 个";
         if (failedNames.length > 0) {
             summary += "（失败：" + failedNames.join("、") + "）";
         }
-        setUploadStatusText(summary);
+        setUploadStatusText(summary, false, failCount === 0);
     }
 
     fileInput.value = "";
@@ -2487,6 +2569,8 @@ function uploadFile(file) {
             "/upload?token=" + encodeURIComponent(TOKEN) +
             "&filename=" + encodeURIComponent(file.name);
 
+        const shortName = formatMiddleEllipsis(file.name, 26);
+
         xhr.open("POST", url, true);
 
         xhr.upload.onprogress = function(event) {
@@ -2494,9 +2578,11 @@ function uploadFile(file) {
                 const percent = Math.floor(event.loaded * 100 / event.total);
                 progressInner.style.width = percent + "%";
                 setUploadStatusText(
-                    "正在上传：" + file.name +
+                    "正在上传：" + shortName +
                     "  " + formatSize(event.loaded) +
-                    " / " + formatSize(event.total)
+                    " / " + formatSize(event.total),
+                    false,
+                    false
                 );
             }
         };
@@ -2512,7 +2598,8 @@ function uploadFile(file) {
 
             if (xhr.status >= 200 && xhr.status < 300 && result.success) {
                 progressInner.style.width = "100%";
-                setUploadStatusText(file.name + " 上传成功");
+                const doneText = shortName + " 上传成功";
+                setUploadStatusText(doneText, false, true);
                 resolve();
             } else {
                 reject(new Error(result.message || "上传失败"));
