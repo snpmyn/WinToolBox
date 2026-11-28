@@ -2,10 +2,12 @@ import base64
 import hashlib
 import json
 import os
+import platform
 import re
 import secrets
 import socket
 import struct
+import subprocess
 import threading
 import time
 import uuid
@@ -47,6 +49,9 @@ DOWNLOAD_START_TIMEOUT = 30
 DOWNLOAD_TIMEOUT = 3600
 INTERRUPTED_GRACE_SECONDS = 300.0
 PROGRESS_NOTIFY_INTERVAL = 0.12
+
+NO_MOBILE_HINT_DELAY_MS = 6000
+NETWORK_POLL_INTERVAL_MS = 5000
 
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$", re.IGNORECASE)
 
@@ -119,6 +124,74 @@ def _is_preferred_lan_ip(ip: str) -> bool:
     if a == 172 and 16 <= b <= 31:
         return True
     return False
+
+
+def _has_reachable_lan_ip(ip: str) -> bool:
+    if not ip or ip.startswith("127.") or ip.startswith("169.254.") or ip == "0.0.0.0":
+        return False
+    return True
+
+
+def _detect_wifi_connected() -> bool | None:
+    """尝试检测当前电脑是否连接 Wi-Fi；无法判定时返回 None。"""
+    system = platform.system().lower()
+    try:
+        if system == "windows":
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            proc = subprocess.run(
+                ["netsh", "wlan", "show", "interfaces"],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+                creationflags=creationflags,
+            )
+            if proc.returncode != 0:
+                return None
+            out = proc.stdout or ""
+            if "100%" in out and ("SSID" in out or "ssid" in out.lower()):
+                return True
+            if re.search(r"^\s*(状态|State)\s*:\s*(已连接|connected)\s*$", out, re.MULTILINE | re.IGNORECASE):
+                return True
+            if re.search(r"^\s*(状态|State)\s*:\s*(已断开|disconnected)\s*$", out, re.MULTILINE | re.IGNORECASE):
+                return False
+            return False
+
+        if system == "darwin":
+            proc = subprocess.run(
+                ["networksetup", "-listallhardwareports"],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+            )
+            if proc.returncode != 0:
+                return None
+            wifi_dev = None
+            current_port = None
+            for line in (proc.stdout or "").splitlines():
+                if "Hardware Port:" in line:
+                    current_port = line.split(":", 1)[1].strip()
+                elif "Device:" in line and current_port and "wi-fi" in current_port.lower():
+                    wifi_dev = line.split(":", 1)[1].strip()
+                    break
+            if not wifi_dev:
+                return None
+            ip_proc = subprocess.run(
+                ["ipconfig", "getifaddr", wifi_dev],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+            )
+            return bool((ip_proc.stdout or "").strip())
+
+        if system == "linux":
+            wireless_path = Path("/proc/net/wireless")
+            if wireless_path.exists():
+                content = wireless_path.read_text(encoding="utf-8", errors="ignore")
+                lines = [ln.strip() for ln in content.splitlines()[2:] if ln.strip()]
+                return len(lines) > 0
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return None
 
 
 def get_local_ip() -> str:
@@ -2641,6 +2714,7 @@ class FileTransferPage(QWidget):
         self.address_input = None
         self.stop_button = None
         self.server_status = None
+        self.network_sub_label = None
 
         self.save_directory = str(Path.home() / "Downloads")
 
@@ -2652,6 +2726,17 @@ class FileTransferPage(QWidget):
         self.server_generation = 0
         self.is_transferring = False
         self.mobile_connected = False
+        self.wifi_connected: bool | None = None
+        self._no_mobile_hint_ready = False
+
+        self._no_mobile_hint_timer = QTimer(self)
+        self._no_mobile_hint_timer.setSingleShot(True)
+        self._no_mobile_hint_timer.setInterval(NO_MOBILE_HINT_DELAY_MS)
+        self._no_mobile_hint_timer.timeout.connect(self._on_no_mobile_hint_timeout)
+
+        self._network_poll_timer = QTimer(self)
+        self._network_poll_timer.setInterval(NETWORK_POLL_INTERVAL_MS)
+        self._network_poll_timer.timeout.connect(self._poll_network_state)
 
         self.progress_widgets: dict[str, RoundedProgressBar] = {}
         self.transfer_progress: dict[str, dict[str, Any]] = {}
@@ -2807,8 +2892,20 @@ class FileTransferPage(QWidget):
         access_title = QLabel("手机扫码访问")
         access_title.setStyleSheet("font-size: 15px; font-weight: bold; color: #0f172a;")
 
+        status_box = QVBoxLayout()
+        status_box.setContentsMargins(0, 0, 0, 0)
+        status_box.setSpacing(3)
+
         self.server_status = QLabel("服务尚未启动")
         self.server_status.setStyleSheet("color: #64748b; font-weight: 500;")
+
+        self.network_sub_label = QLabel()
+        self.network_sub_label.setWordWrap(True)
+        self.network_sub_label.setStyleSheet("color: #64748b; font-size: 12px;")
+        self.network_sub_label.hide()
+
+        status_box.addWidget(self.server_status)
+        status_box.addWidget(self.network_sub_label)
 
         self.address_input = QLineEdit()
         self.address_input.setReadOnly(True)
@@ -2837,7 +2934,7 @@ class FileTransferPage(QWidget):
 
         address_layout.addWidget(access_title)
         address_layout.addStretch(1)
-        address_layout.addWidget(self.server_status)
+        address_layout.addLayout(status_box)
         address_layout.addStretch(1)
         address_layout.addWidget(self.address_input)
         address_layout.addStretch(1)
@@ -3001,6 +3098,60 @@ class FileTransferPage(QWidget):
 
         main_layout.addWidget(directory_card)
 
+    def _set_network_sub_hint(self, text: str | None, is_error: bool = False) -> None:
+        if not self.network_sub_label:
+            return
+        if not text:
+            self.network_sub_label.clear()
+            self.network_sub_label.hide()
+            return
+        color = "#b45309" if is_error else "#64748b"
+        self.network_sub_label.setStyleSheet(f"color: {color}; font-size: 12px;")
+        self.network_sub_label.setText(text)
+        self.network_sub_label.show()
+
+    def _sync_no_mobile_timer(self) -> None:
+        should_arm = (
+                self.transfer_server is not None
+                and not self.mobile_connected
+                and _has_reachable_lan_ip(self.transfer_server.local_ip)
+                and not self._no_mobile_hint_ready
+        )
+        if should_arm:
+            if not self._no_mobile_hint_timer.isActive():
+                self._no_mobile_hint_timer.start()
+        else:
+            self._no_mobile_hint_timer.stop()
+            if self.mobile_connected or self.transfer_server is None:
+                self._no_mobile_hint_ready = False
+
+    def _on_no_mobile_hint_timeout(self) -> None:
+        if not self.transfer_server or self.mobile_connected:
+            return
+        self._no_mobile_hint_ready = True
+        self._update_server_status_text()
+
+    def _poll_network_state(self) -> None:
+        if not self.transfer_server or self.mobile_connected:
+            return
+        latest_wifi = _detect_wifi_connected()
+        latest_ip = get_local_ip()
+        changed = False
+        if latest_wifi != self.wifi_connected:
+            self.wifi_connected = latest_wifi
+            changed = True
+        if latest_ip and latest_ip != self.transfer_server.local_ip:
+            self.transfer_server.local_ip = latest_ip
+            # noinspection HttpUrlsUsage
+            self.transfer_server.address = f"http://{latest_ip}:{TRANSFER_PORT}/?token={self.transfer_server.token}"
+            if self.address_input:
+                self.address_input.setText(self.transfer_server.address)
+            self.generate_qr_code(self.transfer_server.address)
+            changed = True
+        if changed:
+            self._sync_no_mobile_timer()
+            self._update_server_status_text()
+
     def update_scrollbar_spacing(self, _min_val: int, max_val: int) -> None:
         if not self.grid_layout:
             return
@@ -3026,15 +3177,38 @@ class FileTransferPage(QWidget):
         if not self.transfer_server:
             self.server_status.setText("服务已停止")
             self.server_status.setStyleSheet("color: #64748b; font-weight: 500;")
+            self._set_network_sub_hint(None)
             return
 
-        endpoint = f"{self.transfer_server.local_ip}:{TRANSFER_PORT}"
+        ip = self.transfer_server.local_ip
+        endpoint = f"{ip}:{TRANSFER_PORT}"
+        has_lan = _has_reachable_lan_ip(ip)
+
+        if not has_lan:
+            self.server_status.setText("服务运行中 · 仅本机地址 · 手机无法扫码")
+            self.server_status.setStyleSheet("color: #b45309; font-weight: 500;")
+            self._set_network_sub_hint(
+                "请连同一 Wi-Fi 或电脑连手机热点；不用 Wi-Fi 可改用 USB 或蓝牙",
+                is_error=True,
+            )
+            return
+
         if self.mobile_connected:
             self.server_status.setText(f"服务运行中 · {endpoint} · 手机已连接")
             self.server_status.setStyleSheet("color: #16a34a; font-weight: 500;")
+            self._set_network_sub_hint(None)
+            return
+
+        self.server_status.setText(f"服务运行中 · {endpoint} · 等待手机扫码")
+        self.server_status.setStyleSheet("color: #2563eb; font-weight: 500;")
+
+        if self._no_mobile_hint_ready:
+            self._set_network_sub_hint(
+                "手机未连 Wi-Fi 且微信点“继续访问”无反应？请让手机连同一 Wi-Fi（或电脑连手机热点），并点右上角「...」用系统浏览器打开",
+                is_error=False,
+            )
         else:
-            self.server_status.setText(f"服务运行中 · {endpoint} · 等待手机扫码")
-            self.server_status.setStyleSheet("color: #2563eb; font-weight: 500;")
+            self._set_network_sub_hint(None)
 
     def start_server(self) -> None:
         if self.transfer_server:
@@ -3072,6 +3246,8 @@ class FileTransferPage(QWidget):
             self.transfer_server = server
             self.is_transferring = False
             self.mobile_connected = False
+            self.wifi_connected = _detect_wifi_connected()
+            self._no_mobile_hint_ready = False
 
             for file_id in self.transfer_progress:
                 self.transfer_progress[file_id] = {
@@ -3084,15 +3260,21 @@ class FileTransferPage(QWidget):
             if self.address_input:
                 self.address_input.setText(server.address)
             self._update_server_status_text()
+            self._sync_no_mobile_timer()
+            self._network_poll_timer.start()
             self.generate_qr_code(server.address)
 
         except (OSError, RuntimeError, ValueError) as e:
             self.transfer_server = None
             self.is_transferring = False
             self.mobile_connected = False
+            self._no_mobile_hint_ready = False
+            self._no_mobile_hint_timer.stop()
+            self._network_poll_timer.stop()
             if self.server_status:
                 self.server_status.setText("服务启动失败")
                 self.server_status.setStyleSheet("color: #dc2626; font-weight: 500;")
+            self._set_network_sub_hint(None)
             QMessageBox.warning(
                 self,
                 "启动失败",
@@ -3102,6 +3284,10 @@ class FileTransferPage(QWidget):
             self._sync_control_states()
 
     def stop_server(self) -> None:
+        self._no_mobile_hint_timer.stop()
+        self._network_poll_timer.stop()
+        self._no_mobile_hint_ready = False
+
         if not self.transfer_server:
             return
 
@@ -3153,6 +3339,12 @@ class FileTransferPage(QWidget):
         if generation != self.server_generation or not self.transfer_server:
             return
         self.mobile_connected = connected
+        if connected:
+            self._no_mobile_hint_ready = False
+            self._no_mobile_hint_timer.stop()
+        else:
+            self._no_mobile_hint_ready = False
+            self._sync_no_mobile_timer()
         self._update_server_status_text()
 
     def generate_qr_code(self, address: str) -> None:
