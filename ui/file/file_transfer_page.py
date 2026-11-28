@@ -1224,8 +1224,8 @@ MOBILE_HTML = r"""
         body {
             margin: 0;
             padding: 20px 16px 40px;
-            background: #f5f7fb;
-            color: #263445;
+            background: linear-gradient(180deg, #f3f6fc 0%, #f8fafc 100%);
+            color: #1e293b;
             font-family: -apple-system, BlinkMacSystemFont,
                          "Segoe UI", "Microsoft YaHei", sans-serif;
         }
@@ -1236,53 +1236,65 @@ MOBILE_HTML = r"""
         }
 
         .header {
-            margin-bottom: 22px;
+            margin-bottom: 14px;
         }
 
         .header h2 {
-            margin: 0 0 8px;
-            font-size: 23px;
+            margin: 0 0 5px;
+            font-size: 22px;
+            font-weight: 700;
+            letter-spacing: -0.2px;
+            color: #0f172a;
         }
 
         .header p {
             margin: 0;
-            color: #94a3b8;
+            color: #64748b;
             font-size: 13px;
         }
 
         .card {
-            background: white;
-            border: 1px solid #e8edf3;
-            border-radius: 12px;
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 14px;
             padding: 18px;
-            margin-bottom: 16px;
+            margin-bottom: 14px;
+            box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
         }
 
         .card-title {
-            font-size: 16px;
-            font-weight: bold;
-            margin-bottom: 15px;
+            font-size: 15px;
+            font-weight: 700;
+            color: #0f172a;
+            margin-bottom: 14px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
         }
 
         .upload-button {
             display: block;
             width: 100%;
-            padding: 14px;
+            padding: 14px 16px;
             text-align: center;
             background: #2563eb;
-            color: white;
-            border-radius: 8px;
+            color: #ffffff;
+            border-radius: 10px;
             font-size: 15px;
-            font-weight: bold;
+            font-weight: 600;
             cursor: pointer;
+            box-shadow: 0 4px 12px rgba(37, 99, 235, 0.2);
+            transition: transform 0.1s ease, background-color 0.15s ease;
         }
 
         .upload-button:active {
             background: #1d4ed8;
+            transform: scale(0.99);
         }
 
         .upload-button.disabled {
             background: #94a3b8;
+            box-shadow: none;
             pointer-events: none;
         }
 
@@ -1292,10 +1304,10 @@ MOBILE_HTML = r"""
 
         .progress {
             width: 100%;
-            height: 9px;
+            height: 8px;
             margin-top: 14px;
-            background: #e8edf3;
-            border-radius: 10px;
+            background: #e2e8f0;
+            border-radius: 999px;
             overflow: hidden;
             display: none;
         }
@@ -1304,14 +1316,15 @@ MOBILE_HTML = r"""
             height: 100%;
             width: 0;
             background: #2563eb;
-            border-radius: 10px;
+            border-radius: 999px;
             transition: width .12s linear;
         }
 
         .status {
             margin-top: 10px;
-            color: #64748b;
+            color: #475569;
             font-size: 13px;
+            line-height: 1.5;
             word-break: break-all;
         }
 
@@ -1319,24 +1332,30 @@ MOBILE_HTML = r"""
             display: flex;
             align-items: flex-start;
             gap: 12px;
-            padding: 13px 0;
+            padding: 14px 0;
             border-bottom: 1px solid #f1f5f9;
+        }
+
+        .file-item:first-child {
+            padding-top: 2px;
         }
 
         .file-item:last-child {
             border-bottom: none;
+            padding-bottom: 2px;
         }
 
         .file-icon {
-            width: 42px;
-            height: 42px;
+            width: 40px;
+            height: 40px;
             flex-shrink: 0;
             display: flex;
             align-items: center;
             justify-content: center;
             background: #eff6ff;
-            border-radius: 9px;
-            font-size: 21px;
+            border: 1px solid #dbeafe;
+            border-radius: 10px;
+            font-size: 19px;
         }
 
         .file-info {
@@ -1346,12 +1365,13 @@ MOBILE_HTML = r"""
 
         .file-name {
             font-size: 14px;
-            font-weight: 500;
+            font-weight: 600;
+            color: #0f172a;
             word-break: break-all;
         }
 
         .file-size {
-            margin-top: 5px;
+            margin-top: 3px;
             color: #94a3b8;
             font-size: 12px;
         }
@@ -1364,30 +1384,63 @@ MOBILE_HTML = r"""
         }
 
         .tip {
-            color: #94a3b8;
+            color: #64748b;
+            background: #f8fafc;
+            border-radius: 8px;
+            padding: 8px 11px;
             font-size: 12px;
-            line-height: 1.7;
+            line-height: 1.5;
             margin-top: 14px;
         }
 
         .connection-status {
-            display: flex;
+            display: inline-flex;
             align-items: center;
-            gap: 7px;
-            margin: -5px 0 14px;
-            color: #94a3b8;
+            gap: 8px;
+            margin: 0 0 16px;
+            padding: 7px 12px;
+            border-radius: 999px;
+            background: #f1f5f9;
+            border: 1px solid #e2e8f0;
+            color: #475569;
             font-size: 12px;
+            font-weight: 500;
+            line-height: 1.4;
+            max-width: 100%;
+        }
+
+        .connection-status.connected {
+            background: #f0fdf4;
+            border-color: #bbf7d0;
+            color: #15803d;
+        }
+
+        .connection-status.warning {
+            background: #fffbeb;
+            border-color: #fde68a;
+            color: #b45309;
+        }
+
+        .connection-status.stopped {
+            background: #fef2f2;
+            border-color: #fecaca;
+            color: #b91c1c;
         }
 
         .connection-dot {
-            width: 7px;
-            height: 7px;
+            width: 10px;
+            height: 10px;
             border-radius: 50%;
             background: #94a3b8;
+            flex-shrink: 0;
         }
 
         .connection-dot.connected {
             background: #16a34a;
+        }
+
+        .connection-dot.warning {
+            background: #d97706;
         }
 
         .connection-dot.stopped {
@@ -1395,19 +1448,19 @@ MOBILE_HTML = r"""
         }
 
         .received-status {
-            color: #64748b;
+            color: #475569;
             font-size: 12px;
-            margin-top: 6px;
-            line-height: 1.6;
+            margin-top: 7px;
+            line-height: 1.5;
             word-break: break-all;
         }
 
         .receive-progress {
             width: 100%;
-            height: 8px;
-            margin-top: 9px;
-            background: #e8edf3;
-            border-radius: 10px;
+            height: 7px;
+            margin-top: 8px;
+            background: #e2e8f0;
+            border-radius: 999px;
             overflow: hidden;
         }
 
@@ -1415,7 +1468,7 @@ MOBILE_HTML = r"""
             height: 100%;
             width: 0;
             background: #2563eb;
-            border-radius: 10px;
+            border-radius: 999px;
             transition: width .12s linear;
         }
 
@@ -1427,43 +1480,53 @@ MOBILE_HTML = r"""
 
         .wechat-warning {
             display: none;
-            padding: 12px 14px;
-            margin-bottom: 16px;
+            padding: 13px 15px;
+            margin-bottom: 14px;
             border: 1px solid #fed7aa;
-            border-radius: 9px;
+            border-radius: 12px;
             background: #fff7ed;
-            color: #c2410c;
+            color: #9a3412;
             font-size: 13px;
-            line-height: 1.8;
+            line-height: 1.65;
         }
 
         .copy-link-btn {
-            margin-top: 8px;
+            margin-top: 9px;
             padding: 6px 12px;
             border: 1px solid #fdba74;
-            border-radius: 6px;
+            border-radius: 7px;
             background: #ffffff;
             color: #c2410c;
             font-size: 12px;
+            font-weight: 600;
             cursor: pointer;
+        }
+
+        .copy-link-btn:active {
+            background: #ffedd5;
         }
 
         .copy-link-hint {
             margin-left: 8px;
             font-size: 12px;
-            color: #9a3412;
+            color: #c2410c;
         }
 
         .manual-link {
             display: none;
-            margin-top: 6px;
+            margin-top: 8px;
+            padding: 5px 10px;
             font-size: 12px;
-            color: #2563eb;
-            text-decoration: underline;
+            font-weight: 500;
+            color: #1d4ed8;
+            background: #eff6ff;
+            border: 1px solid #bfdbfe;
+            border-radius: 6px;
             cursor: pointer;
-            background: none;
-            border: none;
-            padding: 0;
+        }
+
+        .manual-link:active {
+            background: #dbeafe;
         }
     </style>
 </head>
@@ -1477,15 +1540,14 @@ MOBILE_HTML = r"""
         <p>手机与电脑之间，轻松传输文件</p>
     </div>
 
-    <div class="connection-status">
+    <div class="connection-status" id="connectionBadge">
         <span class="connection-dot" id="connectionDot"></span>
         <span id="connectionStatus">正在连接电脑...</span>
     </div>
 
     <div class="wechat-warning" id="wechatWarning">
         <strong>当前正在使用微信内置浏览器</strong><br>
-        微信内置浏览器无法可靠地自动下载文件。<br>
-        请点击微信右上角「…」，选择「在浏览器打开」；若无法直接跳转，可复制下方链接到系统浏览器打开：<br>
+        请点击右上角「…」选择「在浏览器打开」，或复制链接到系统浏览器接收文件：<br>
         <button type="button" class="copy-link-btn" id="copyPageUrlBtn">复制当前访问链接</button>
         <span class="copy-link-hint" id="copyUrlHint"></span>
     </div>
@@ -1508,9 +1570,7 @@ MOBILE_HTML = r"""
             选择文件后即可上传到电脑
         </div>
 
-        <div class="tip">
-            支持多选文件，上传后存入电脑接收目录。
-        </div>
+        <div class="tip">支持多选文件，上传后存入电脑接收目录。</div>
 
     </div>
 
@@ -1522,9 +1582,7 @@ MOBILE_HTML = r"""
             <div class="empty">等待电脑发送文件</div>
         </div>
 
-        <div class="tip">
-            电脑点击「开始传输」后自动下载保存到手机
-        </div>
+        <div class="tip">电脑点击「开始传输」后自动下载保存到手机</div>
 
     </div>
 
@@ -1540,6 +1598,7 @@ const progressInner = document.getElementById("progressInner");
 const uploadStatus = document.getElementById("uploadStatus");
 const receivedList = document.getElementById("receivedList");
 
+const connectionBadge = document.getElementById("connectionBadge");
 const connectionDot = document.getElementById("connectionDot");
 const connectionStatus = document.getElementById("connectionStatus");
 const wechatWarning = document.getElementById("wechatWarning");
@@ -1577,7 +1636,7 @@ function fallbackCopyText(text) {
 
 if (IS_WECHAT) {
     wechatWarning.style.display = "block";
-    setConnectionStatus("请在系统浏览器中打开此页面接收文件", "connecting");
+    setConnectionStatus("请在系统浏览器中打开此页面接收文件", "warning");
     if (copyPageUrlBtn) {
         copyPageUrlBtn.addEventListener("click", function() {
             const fullUrl = location.href;
@@ -1612,13 +1671,20 @@ function formatSize(size) {
 
 function setConnectionStatus(text, state) {
     connectionStatus.textContent = text;
-    connectionDot.classList.remove("connected", "stopped");
+    connectionDot.classList.remove("connected", "warning", "stopped");
+    connectionBadge.classList.remove("connected", "warning", "stopped");
 
     if (state === "connected") {
         connectionDot.classList.add("connected");
+        connectionBadge.classList.add("connected");
+        uploadButton.classList.remove("disabled");
+    } else if (state === "warning") {
+        connectionDot.classList.add("warning");
+        connectionBadge.classList.add("warning");
         uploadButton.classList.remove("disabled");
     } else if (state === "stopped") {
         connectionDot.classList.add("stopped");
+        connectionBadge.classList.add("stopped");
         uploadButton.classList.add("disabled");
     } else {
         uploadButton.classList.remove("disabled");
@@ -1723,7 +1789,7 @@ function connectReceiver() {
         }
         reconnectDelay = 800;
         startHeartbeat(ws, generation);
-        setConnectionStatus("已连接电脑 • 等待接收文件", "connected");
+        setConnectionStatus("已连接电脑 · 等待接收文件", "connected");
     };
 
     ws.onmessage = function(event) {
@@ -1748,7 +1814,7 @@ function connectReceiver() {
         if (websocket !== ws || generation !== socketGeneration || serverStopped) {
             return;
         }
-        setConnectionStatus("连接波动 • 准备重连", "connecting");
+        setConnectionStatus("连接波动 · 准备重连", "warning");
     };
 
     ws.onclose = function() {
@@ -1762,7 +1828,7 @@ function connectReceiver() {
             return;
         }
 
-        setConnectionStatus("连接已断开，正在重连...", "connecting");
+        setConnectionStatus("连接已断开，正在重连...", "warning");
         scheduleReconnect(false);
     };
 }
@@ -2097,13 +2163,21 @@ function updateReceiveStatus(task, status, message) {
     task.statusElement.textContent = text;
 
     if (status === "success") {
+        task.statusElement.style.color = "#15803d";
         task.progressElement.style.background = "#16a34a";
         task.manualLinkElement.style.display = "none";
-    } else if (status === "failed" || status === "interrupted") {
+    } else if (status === "failed") {
+        task.statusElement.style.color = "#b91c1c";
         task.progressElement.style.background = "#dc2626";
         task.manualLinkElement.style.display =
             (!serverStopped && !IS_WECHAT && task.downloadUrl) ? "inline-block" : "none";
+    } else if (status === "interrupted") {
+        task.statusElement.style.color = "#b45309";
+        task.progressElement.style.background = "#d97706";
+        task.manualLinkElement.style.display =
+            (!serverStopped && !IS_WECHAT && task.downloadUrl) ? "inline-block" : "none";
     } else {
+        task.statusElement.style.color = "#475569";
         task.progressElement.style.background = "#2563eb";
         task.manualLinkElement.style.display = "none";
     }
@@ -2179,14 +2253,14 @@ function handleServerMessage(message) {
         });
 
         setConnectionStatus(
-            "电脑端已停止服务 • 如需继续传输请重新扫码",
+            "电脑端已停止服务 · 如需继续传输请重新扫码",
             "stopped"
         );
         return;
     }
 
     if (message.type === "transfer_start") {
-        setConnectionStatus("电脑已开始传输 • 准备接收文件", "connected");
+        setConnectionStatus("电脑已开始传输 · 准备接收文件", "connected");
         return;
     }
 
@@ -2236,7 +2310,7 @@ function handleServerMessage(message) {
         setConnectionStatus(
             "传输完成：成功 " + message.success +
             " 个，失败 " + message.failed + " 个",
-            "connected"
+            message.failed > 0 ? "warning" : "connected"
         );
         return;
     }
@@ -2245,7 +2319,7 @@ function handleServerMessage(message) {
 
 fileInput.addEventListener("change", async function() {
     if (serverStopped) {
-        uploadStatus.textContent = "电脑端已停止服务 • 无法上传";
+        uploadStatus.textContent = "电脑端已停止服务 · 无法上传";
         fileInput.value = "";
         return;
     }
@@ -2362,7 +2436,7 @@ class RoundedProgressBar(QProgressBar):
         self.setRange(0, 100)
         self.setValue(0)
         self.setFormat("%p%")
-        self.setFixedHeight(16)
+        self.setFixedHeight(14)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
         self.chunk_color = "#cbd5e1"
@@ -2405,6 +2479,9 @@ class RoundedProgressBar(QProgressBar):
 
         if self.isTextVisible():
             painter.setPen(QColor(self.text_color))
+            font = painter.font()
+            font.setPointSize(8)
+            painter.setFont(font)
             painter.drawText(self.rect(), Qt.AlignCenter, self.text())
 
         painter.end()
@@ -2423,20 +2500,20 @@ class SharedFileCard(QFrame):
         self.setFixedHeight(GRID_ROW_HEIGHT)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 5, 10, 7)
+        layout.setContentsMargins(11, 7, 11, 8)
         layout.setSpacing(4)
 
         self.name_label = QLabel(f"📄 {file_name}")
         self.name_label.setToolTip(file_name)
-        self.name_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self.name_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.name_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.name_label.setStyleSheet("""
             QLabel {
                 border: none;
                 background: transparent;
                 font-size: 13px;
-                font-weight: 500;
-                color: #334155;
+                font-weight: 600;
+                color: #1e293b;
                 padding-top: 0px;
                 margin-top: 0px;
             }
@@ -2455,18 +2532,7 @@ class SharedFileCard(QFrame):
 
         size_layout = QHBoxLayout(size_box)
         size_layout.setContentsMargins(0, 0, 0, 0)
-        size_layout.setSpacing(4)
-
-        size_icon = QLabel("📄")
-        size_icon.setStyleSheet("""
-            QLabel {
-                border: none;
-                background: transparent;
-                font-size: 11px;
-                color: #64748b;
-            }
-        """)
-        size_icon.setFixedWidth(16)
+        size_layout.setSpacing(0)
 
         self.size_label = QLabel(size_text)
         self.size_label.setToolTip(size_text)
@@ -2475,12 +2541,11 @@ class SharedFileCard(QFrame):
             QLabel {
                 border: none;
                 background: transparent;
-                font-size: 12px;
+                font-size: 11px;
                 color: #64748b;
             }
         """)
 
-        size_layout.addWidget(size_icon)
         size_layout.addWidget(self.size_label, 1)
 
         self.progress_bar = RoundedProgressBar()
@@ -2501,8 +2566,8 @@ class SharedFileCard(QFrame):
             self.setStyleSheet("""
                 QFrame#sharedFileCard {
                     background-color: #eff6ff;
-                    border: 1px solid #2563eb;
-                    border-radius: 8px;
+                    border: 1.5px solid #2563eb;
+                    border-radius: 9px;
                 }
             """)
         else:
@@ -2510,7 +2575,7 @@ class SharedFileCard(QFrame):
                 QFrame#sharedFileCard {
                     background-color: #ffffff;
                     border: 1px solid #e2e8f0;
-                    border-radius: 8px;
+                    border-radius: 9px;
                 }
                 QFrame#sharedFileCard:hover {
                     border-color: #93c5fd;
@@ -2563,14 +2628,14 @@ class FileTransferPage(QWidget):
         self.setStyleSheet("""
             QWidget {
                 background-color: transparent;
-                color: #263445;
+                color: #1e293b;
                 font-family: "Microsoft YaHei";
             }
 
             QFrame#card {
-                background-color: white;
-                border: 1px solid #e8edf3;
-                border-radius: 10px;
+                background-color: #ffffff;
+                border: 1px solid #e2e8f0;
+                border-radius: 12px;
             }
 
             QScrollArea#sharedGridScroll {
@@ -2587,12 +2652,13 @@ class FileTransferPage(QWidget):
             }
 
             QPushButton {
-                border: none;
-                border-radius: 6px;
-                padding: 9px 16px;
+                border: 1px solid transparent;
+                border-radius: 7px;
+                padding: 8px 15px;
                 background-color: #f1f5f9;
                 color: #334155;
                 font-size: 13px;
+                font-weight: 500;
                 text-align: center;
             }
 
@@ -2600,27 +2666,36 @@ class FileTransferPage(QWidget):
                 background-color: #e2e8f0;
             }
 
+            QPushButton:pressed {
+                background-color: #cbd5e1;
+            }
+
             QPushButton:disabled {
-                background-color: #f1f5f9;
+                background-color: #f8fafc;
                 color: #94a3b8;
             }
 
             QPushButton#primary {
                 background-color: #2563eb;
-                color: white;
+                color: #ffffff;
             }
 
             QPushButton#primary:hover {
                 background-color: #1d4ed8;
             }
 
+            QPushButton#primary:pressed {
+                background-color: #1e40af;
+            }
+
             QPushButton#primary:disabled {
-                background-color: #93c5fd;
+                background-color: #bfdbfe;
                 color: #ffffff;
             }
 
             QPushButton#danger {
                 background-color: #fef2f2;
+                border-color: #fecaca;
                 color: #dc2626;
             }
 
@@ -2630,18 +2705,27 @@ class FileTransferPage(QWidget):
 
             QPushButton#danger:disabled {
                 background-color: #f8fafc;
+                border-color: #e2e8f0;
                 color: #cbd5e1;
             }
 
             QLineEdit {
                 border: 1px solid #e2e8f0;
-                border-radius: 6px;
-                padding: 8px;
-                background-color: white;
+                border-radius: 7px;
+                padding: 8px 10px;
+                background-color: #f8fafc;
+                color: #334155;
+                selection-background-color: #dbeafe;
+                selection-color: #1e3a8a;
+            }
+
+            QLineEdit:focus {
+                border-color: #93c5fd;
+                background-color: #ffffff;
             }
 
             QProgressBar {
-                height: 9px;
+                height: 8px;
                 border: none;
                 border-radius: 4px;
                 background-color: #e8edf3;
@@ -2668,14 +2752,15 @@ class FileTransferPage(QWidget):
         qr_layout = QVBoxLayout()
         qr_layout.setContentsMargins(0, 0, 0, 0)
 
-        self.qr_label = QLabel("启动服务后生成二维码")
+        self.qr_label = QLabel("启动服务后\n生成二维码")
         self.qr_label.setFixedSize(150, 150)
         self.qr_label.setAlignment(Qt.AlignCenter)
         self.qr_label.setStyleSheet("""
             background-color: #f8fafc;
             border: 1px dashed #cbd5e1;
-            border-radius: 8px;
+            border-radius: 10px;
             color: #94a3b8;
+            line-height: 1.5;
         """)
 
         qr_layout.addWidget(self.qr_label)
@@ -2686,10 +2771,10 @@ class FileTransferPage(QWidget):
         address_layout.setSpacing(0)
 
         access_title = QLabel("手机扫码访问")
-        access_title.setStyleSheet("font-size: 15px; font-weight: bold;")
+        access_title.setStyleSheet("font-size: 15px; font-weight: bold; color: #0f172a;")
 
         self.server_status = QLabel("服务尚未启动")
-        self.server_status.setStyleSheet("color: #94a3b8;")
+        self.server_status.setStyleSheet("color: #64748b; font-weight: 500;")
 
         self.address_input = QLineEdit()
         self.address_input.setReadOnly(True)
@@ -2733,12 +2818,13 @@ class FileTransferPage(QWidget):
 
         shared_layout = QVBoxLayout(shared_card)
         shared_layout.setContentsMargins(18, 16, 18, 16)
-        shared_layout.setSpacing(10)
+        shared_layout.setSpacing(12)
 
         shared_title_layout = QHBoxLayout()
+        shared_title_layout.setSpacing(8)
 
         shared_title = QLabel("电脑共享文件")
-        shared_title.setStyleSheet("font-size: 15px; font-weight: bold;")
+        shared_title.setStyleSheet("font-size: 15px; font-weight: bold; color: #0f172a;")
 
         add_button = QPushButton("添加文件")
         add_button.clicked.connect(self.add_shared_files)
@@ -2779,8 +2865,8 @@ class FileTransferPage(QWidget):
 
         self.scroll_area.verticalScrollBar().setStyleSheet("""
             QScrollBar:vertical {
-                width: 10px;
-                margin: 6px 0px;
+                width: 8px;
+                margin: 4px 0px;
                 background: transparent;
                 border: none;
             }
@@ -2791,14 +2877,14 @@ class FileTransferPage(QWidget):
             }
 
             QScrollBar::handle:vertical {
-                background: #94a3b8;
+                background: #cbd5e1;
                 border: none;
-                border-radius: 5px;
+                border-radius: 4px;
                 min-height: 36px;
             }
 
             QScrollBar::handle:vertical:hover {
-                background: #64748b;
+                background: #94a3b8;
             }
 
             QScrollBar::add-line:vertical,
@@ -2844,7 +2930,7 @@ class FileTransferPage(QWidget):
 
         directory_top_layout = QHBoxLayout()
         directory_title = QLabel("手机文件接收目录")
-        directory_title.setStyleSheet("font-size: 15px; font-weight: bold;")
+        directory_title.setStyleSheet("font-size: 15px; font-weight: bold; color: #0f172a;")
 
         self.upload_status_label = QLabel("暂无手机上传任务")
         self.upload_status_label.setStyleSheet("color: #64748b; font-size: 12px;")
@@ -2854,6 +2940,7 @@ class FileTransferPage(QWidget):
         directory_top_layout.addWidget(self.upload_status_label)
 
         path_layout = QHBoxLayout()
+        path_layout.setSpacing(8)
 
         self.directory_input = QLineEdit(self.save_directory)
         self.directory_input.setReadOnly(True)
@@ -2904,16 +2991,16 @@ class FileTransferPage(QWidget):
             return
         if not self.transfer_server:
             self.server_status.setText("服务已停止")
-            self.server_status.setStyleSheet("color: #94a3b8;")
+            self.server_status.setStyleSheet("color: #64748b; font-weight: 500;")
             return
 
         endpoint = f"{self.transfer_server.local_ip}:{TRANSFER_PORT}"
         if self.mobile_connected:
             self.server_status.setText(f"服务运行中 · {endpoint} · 手机已连接")
-            self.server_status.setStyleSheet("color: #16a34a;")
+            self.server_status.setStyleSheet("color: #16a34a; font-weight: 500;")
         else:
             self.server_status.setText(f"服务运行中 · {endpoint} · 等待手机扫码")
-            self.server_status.setStyleSheet("color: #2563eb;")
+            self.server_status.setStyleSheet("color: #2563eb; font-weight: 500;")
 
     def start_server(self) -> None:
         if self.transfer_server:
@@ -2971,7 +3058,7 @@ class FileTransferPage(QWidget):
             self.mobile_connected = False
             if self.server_status:
                 self.server_status.setText("服务启动失败")
-                self.server_status.setStyleSheet("color: #dc2626;")
+                self.server_status.setStyleSheet("color: #dc2626; font-weight: 500;")
             QMessageBox.warning(
                 self,
                 "启动失败",
@@ -3050,8 +3137,8 @@ class FileTransferPage(QWidget):
 
             self.qr_label.setPixmap(
                 pixmap.scaled(
-                    140,
-                    140,
+                    138,
+                    138,
                     Qt.KeepAspectRatio,
                     Qt.SmoothTransformation
                 )
@@ -3074,7 +3161,7 @@ class FileTransferPage(QWidget):
         QApplication.clipboard().setText(address)
         if self.transfer_server and self.server_status:
             self.server_status.setText("访问地址已复制到剪贴板")
-            self.server_status.setStyleSheet("color: #16a34a;")
+            self.server_status.setStyleSheet("color: #16a34a; font-weight: 500;")
 
             def restore_status() -> None:
                 if (
