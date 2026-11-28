@@ -1999,7 +1999,7 @@ function applyStoppedUploadUI() {
     if (isUploading) {
         renderUploadBanner("已断开", "当前文件上传已中断", "disconnected");
     } else if (lastUploadSuccessText) {
-        renderUploadBanner("已断开", "上次已完成：" + lastUploadSuccessText, "disconnected");
+        renderUploadBanner("已断开", lastUploadSuccessText + " 上传成功", "disconnected");
     } else if (uploadResult.style.display === "block" && uploadResultDetail.textContent) {
         renderUploadBanner("已断开", uploadResultDetail.textContent, "disconnected");
     } else {
@@ -2892,8 +2892,8 @@ function uploadFile(file) {
 
             if (xhr.status >= 200 && xhr.status < 300 && result.success) {
                 progressInner.style.width = "100%";
-                const doneText = shortName + " 上传成功";
-                setUploadStatusText(doneText, false, true);
+                lastUploadSuccessText = shortName;
+                renderUploadBanner("上传成功", shortName, "success");
                 resolve();
             } else {
                 reject(new Error(result.message || "上传失败"));
