@@ -907,24 +907,18 @@ class FileTransferServer:
             self.shared_files = dict(files)
 
     def start_transfer(self) -> tuple[bool, str]:
-        if self.stop_event.is_set():
-            return False, "服务已停止，请先启动服务"
-
-        if not self.has_mobile_client():
-            return False, "手机尚未连接，请先使用手机扫码打开页面"
-
         with self.transfer_lock:
+            if self.stop_event.is_set():
+                return False, "服务已停止，请先启动服务"
+            if not self.has_mobile_client():
+                return False, "手机尚未连接，请先使用手机扫码打开页面"
             if self.transfer_running:
                 return False, "文件正在传输中，请勿重复操作"
+            with self.lock:
+                files = list(self.shared_files.items())
+            if not files:
+                return False, "请先添加要发送的文件"
             self.transfer_running = True
-
-        with self.lock:
-            files = list(self.shared_files.items())
-
-        if not files:
-            with self.transfer_lock:
-                self.transfer_running = False
-            return False, "请先添加要发送的文件"
 
         try:
             thread = threading.Thread(
@@ -1004,7 +998,9 @@ class FileTransferServer:
 
                     if not started:
                         if task["event"].is_set():
-                            raise RuntimeError(task["message"])
+                            with self.download_lock:
+                                task_msg = task["message"]
+                            raise RuntimeError(task_msg)
                         raise TimeoutError(
                             "手机未建立下载连接，请检查手机浏览器下载权限或拦截设置"
                         )
@@ -1016,8 +1012,11 @@ class FileTransferServer:
                     if not completed:
                         raise TimeoutError("文件传输超时")
 
-                    if not task["success"]:
-                        raise RuntimeError(task["message"])
+                    with self.download_lock:
+                        task_success = task["success"]
+                        task_msg = task["message"]
+                    if not task_success:
+                        raise RuntimeError(task_msg)
 
                     self.send_mobile_message({
                         "type": "file_end",
@@ -1091,10 +1090,12 @@ class FileTransferServer:
         with self.download_lock:
             tasks = list(self.active_downloads.values())
 
+        with self.download_lock:
+            for task in tasks:
+                task["success"] = False
+                task["message"] = "电脑端已停止服务"
+                task["status"] = "failed"
         for task in tasks:
-            task["success"] = False
-            task["message"] = "电脑端已停止服务"
-            task["status"] = "failed"
             task["event"].set()
             task["started_event"].set()
 
@@ -1875,6 +1876,7 @@ function startAutomaticDownload(message) {
     }
 
     task.started = true;
+    triggeredDownloadIds.add(task.downloadId);
     updateReceiveStatus(task, "waiting");
 
     const link = document.createElement("a");
@@ -1890,6 +1892,8 @@ function startAutomaticDownload(message) {
     }, 1000);
 }
 
+
+const triggeredDownloadIds = new Set();
 
 function handleTaskSnapshot(message) {
     const task = createReceiveTask(message);
@@ -1917,11 +1921,14 @@ function handleTaskSnapshot(message) {
     }
 
     if (message.status === "sending") {
+        task.started = true;
+        triggeredDownloadIds.add(task.downloadId);
         updateReceiveStatus(task, "sending");
         return;
     }
 
-    if (!task.started && message.download_url) {
+    if (!task.started && !triggeredDownloadIds.has(task.downloadId) && message.download_url) {
+        triggeredDownloadIds.add(task.downloadId);
         startAutomaticDownload(message);
     }
 }
@@ -2035,6 +2042,7 @@ fileInput.addEventListener("change", async function() {
 
     let okCount = 0;
     let failCount = 0;
+    const failedNames = [];
 
     for (let i = 0; i < files.length; i++) {
         if (serverStopped) {
@@ -2052,14 +2060,18 @@ fileInput.addEventListener("change", async function() {
             okCount++;
         } catch (error) {
             failCount++;
+            failedNames.push(file.name);
             uploadStatus.textContent =
                 file.name + " 上传失败：" + error.message;
         }
     }
 
     if (files.length > 1) {
-        uploadStatus.textContent =
-            "批量上传结束：成功 " + okCount + " 个，失败 " + failCount + " 个";
+        let summary = "批量上传结束：成功 " + okCount + " 个，失败 " + failCount + " 个";
+        if (failedNames.length > 0) {
+            summary += "（失败：" + failedNames.join("、") + "）";
+        }
+        uploadStatus.textContent = summary;
     }
 
     fileInput.value = "";
@@ -3097,10 +3109,14 @@ class FileTransferPage(QWidget):
 
         if self.upload_status_label:
             if success:
-                self.upload_status_label.setText(f"已接收：{filename}")
+                text = f"已接收：{filename}"
+                self.upload_status_label.setText(text)
+                self.upload_status_label.setToolTip(f"{text}（{message}）")
                 self.upload_status_label.setStyleSheet("color: #16a34a; font-size: 12px;")
             else:
-                self.upload_status_label.setText(f"接收失败（{filename}）：{message}")
+                text = f"接收失败（{filename}）：{message}"
+                self.upload_status_label.setText(text)
+                self.upload_status_label.setToolTip(text)
                 self.upload_status_label.setStyleSheet("color: #dc2626; font-size: 12px;")
 
     def select_save_directory(self) -> None:
