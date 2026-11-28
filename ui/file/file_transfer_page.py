@@ -1580,6 +1580,13 @@ MOBILE_HTML = r"""
             line-height: 1.65;
         }
 
+        .wechat-warning-desc {
+            margin-top: 4px;
+            text-align: justify;
+            text-justify: inter-ideograph;
+            text-align-last: auto;
+        }
+
         .copy-link-btn {
             margin-top: 9px;
             padding: 6px 12px;
@@ -1637,7 +1644,7 @@ MOBILE_HTML = r"""
 
     <div class="wechat-warning" id="wechatWarning">
         <strong>当前正在使用微信内置浏览器</strong><br>
-        请点击右上角「…」选择「在浏览器打开」，或复制链接到系统浏览器接收文件：<br>
+        <div class="wechat-warning-desc">请点击右上角「…」选择「在浏览器打开」，或复制链接到系统浏览器接收文件：</div>
         <button type="button" class="copy-link-btn" id="copyPageUrlBtn">复制当前访问链接</button>
         <span class="copy-link-hint" id="copyUrlHint"></span>
     </div>
