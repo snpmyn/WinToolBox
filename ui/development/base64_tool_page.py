@@ -82,6 +82,7 @@ class Base64ToolPage(QWidget):
             ("填入示例", self.fill_sample_base64),
         ]
 
+        # noinspection DuplicatedCode
         for text, callback in buttons:
             button = QPushButton(text)
             button.clicked.connect(callback)
