@@ -679,7 +679,8 @@ class FileTransferServer:
                     elif opcode == 0x1:
                         self.handle_mobile_message(client, payload)
 
-            def handle_mobile_message(self, client: WebSocketClient, payload: bytes) -> None:
+            @staticmethod
+            def handle_mobile_message(client: WebSocketClient, payload: bytes) -> None:
                 with transfer_server.mobile_client_lock:
                     if transfer_server.mobile_client is not client:
                         return
