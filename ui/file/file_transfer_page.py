@@ -1509,7 +1509,7 @@ MOBILE_HTML = r"""
         </div>
 
         <div class="tip">
-            支持选择多个文件。上传完成后，文件会保存到电脑设置的接收目录。
+            支持多选文件，上传后存入电脑接收目录。
         </div>
 
     </div>
@@ -1523,7 +1523,7 @@ MOBILE_HTML = r"""
         </div>
 
         <div class="tip">
-            电脑点击「开始传输」后，文件会自动下载并保存到手机。
+            电脑点击「开始传输」后自动下载保存到手机
         </div>
 
     </div>
@@ -1723,7 +1723,7 @@ function connectReceiver() {
         }
         reconnectDelay = 800;
         startHeartbeat(ws, generation);
-        setConnectionStatus("已连接电脑 🟢 等待接收文件", "connected");
+        setConnectionStatus("已连接电脑 • 等待接收文件", "connected");
     };
 
     ws.onmessage = function(event) {
@@ -1748,7 +1748,7 @@ function connectReceiver() {
         if (websocket !== ws || generation !== socketGeneration || serverStopped) {
             return;
         }
-        setConnectionStatus("连接波动 🟠 准备重连", "connecting");
+        setConnectionStatus("连接波动 • 准备重连", "connecting");
     };
 
     ws.onclose = function() {
@@ -2179,14 +2179,14 @@ function handleServerMessage(message) {
         });
 
         setConnectionStatus(
-            "电脑端已停止服务 🔴 如需继续传输请重新扫码",
+            "电脑端已停止服务 • 如需继续传输请重新扫码",
             "stopped"
         );
         return;
     }
 
     if (message.type === "transfer_start") {
-        setConnectionStatus("电脑已开始传输 🟢 准备接收文件", "connected");
+        setConnectionStatus("电脑已开始传输 • 准备接收文件", "connected");
         return;
     }
 
@@ -2245,7 +2245,7 @@ function handleServerMessage(message) {
 
 fileInput.addEventListener("change", async function() {
     if (serverStopped) {
-        uploadStatus.textContent = "电脑端已停止服务 🔴 无法上传";
+        uploadStatus.textContent = "电脑端已停止服务 • 无法上传";
         fileInput.value = "";
         return;
     }
