@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import secrets
 import socket
 import struct
@@ -46,6 +47,8 @@ DOWNLOAD_START_TIMEOUT = 25
 DOWNLOAD_TIMEOUT = 3600
 PROGRESS_NOTIFY_INTERVAL = 0.12
 
+_RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$", re.IGNORECASE)
+
 
 class DownloadTask(TypedDict):
     file_id: str
@@ -57,8 +60,45 @@ class DownloadTask(TypedDict):
     download_url: str
     started_event: threading.Event
     event: threading.Event
+    stream_lock: threading.Lock
+    active_stream: bool
+    last_active_at: float
     success: bool
     message: str
+
+
+def _parse_byte_range(range_header: str | None, file_size: int) -> tuple[int, int] | None:
+    if not range_header or file_size <= 0:
+        return None
+    header = range_header.strip()
+    if "," in header:
+        return None
+    match = _RANGE_RE.match(header)
+    if not match:
+        return None
+
+    start_str, end_str = match.group(1), match.group(2)
+    if not start_str and not end_str:
+        return None
+
+    if start_str:
+        start = int(start_str)
+        if start >= file_size:
+            return None
+        if end_str:
+            end = min(int(end_str), file_size - 1)
+        else:
+            end = file_size - 1
+    else:
+        suffix_len = int(end_str)
+        if suffix_len <= 0:
+            return None
+        start = max(0, file_size - suffix_len)
+        end = file_size - 1
+
+    if start > end:
+        return None
+    return start, end
 
 
 def _is_preferred_lan_ip(ip: str) -> bool:
@@ -491,15 +531,43 @@ class FileTransferServer:
                     self.close_connection = True
                     return
 
-                received = 0
+                parsed_range = _parse_byte_range(self.headers.get("Range"), file_size)
+                if self.headers.get("Range") and parsed_range is None:
+                    self.send_error(416, "Range Not Satisfiable")
+                    self.close_connection = True
+                    return
+
+                # 切后台触发 WinError 10054 时，旧连接可能刚断开，等待最多 4 秒释放 stream_lock
+                if not task["stream_lock"].acquire(timeout=4.0):
+                    self.send_error(409, "Download Stream Busy")
+                    self.close_connection = True
+                    return
+
+                start_offset, end_offset = parsed_range if parsed_range else (0, max(0, file_size - 1))
+                bytes_to_send = (end_offset - start_offset + 1) if file_size > 0 else 0
+                is_partial = parsed_range is not None
+
+                with transfer_server.download_lock:
+                    if task["event"].is_set() and task["success"]:
+                        task["stream_lock"].release()
+                        self.send_error(410, "Already Completed")
+                        self.close_connection = True
+                        return
+                    task["active_stream"] = True
+                    task["last_active_at"] = time.monotonic()
+                    task["status"] = "sending"
+                    task["message"] = "正在发送"
+                    task["total"] = file_size
+                    if is_partial:
+                        task["current"] = max(task.get("current", 0), start_offset)
+                    else:
+                        # 即使未带 Range，也不回退已上报的最大进度，保持单调
+                        task["current"] = max(task.get("current", 0), 0)
+
+                received = start_offset
                 success = False
                 message = "下载失败"
                 last_notify_time = 0.0
-
-                with transfer_server.download_lock:
-                    task["status"] = "sending"
-                    task["total"] = file_size
-                    task["current"] = 0
 
                 transfer_server.send_mobile_message({
                     "type": "download_started",
@@ -510,9 +578,18 @@ class FileTransferServer:
                 task["started_event"].set()
 
                 try:
-                    self.send_response(200)
+                    if is_partial:
+                        self.send_response(206)
+                        self.send_header(
+                            "Content-Range",
+                            f"bytes {start_offset}-{end_offset}/{file_size}"
+                        )
+                    else:
+                        self.send_response(200)
+
+                    self.send_header("Accept-Ranges", "bytes")
                     self.send_header("Content-Type", "application/octet-stream")
-                    self.send_header("Content-Length", str(file_size))
+                    self.send_header("Content-Length", str(bytes_to_send))
                     self.send_header(
                         "Content-Disposition",
                         "attachment; filename*=UTF-8''" + quote(file_path.name)
@@ -521,20 +598,25 @@ class FileTransferServer:
                     self.send_header("Connection", "close")
                     self.end_headers()
 
+                    remaining = bytes_to_send
                     with open(file_path, "rb") as file:
-                        while True:
+                        if start_offset > 0:
+                            file.seek(start_offset)
+
+                        while remaining > 0:
                             if transfer_server.stop_event.is_set():
                                 raise ConnectionError("服务已停止")
 
-                            data = file.read(BUFFER_SIZE)
+                            data = file.read(min(BUFFER_SIZE, remaining))
                             if not data:
                                 break
 
                             self.wfile.write(data)
+                            remaining -= len(data)
                             received += len(data)
 
                             now = time.monotonic()
-                            is_done = received >= file_size
+                            is_done = remaining <= 0
                             if is_done or (now - last_notify_time) >= PROGRESS_NOTIFY_INTERVAL:
                                 self.wfile.flush()
                                 last_notify_time = now
@@ -543,13 +625,15 @@ class FileTransferServer:
                                     raise ConnectionError("服务已停止")
 
                                 with transfer_server.download_lock:
-                                    task["current"] = received
+                                    reported = max(task.get("current", 0), received)
+                                    task["current"] = reported
                                     task["total"] = file_size
                                     task["status"] = "sending"
+                                    task["last_active_at"] = now
 
                                 transfer_server.signals.send_progress.emit(
                                     file_id,
-                                    received,
+                                    reported,
                                     file_size
                                 )
 
@@ -557,26 +641,40 @@ class FileTransferServer:
                                     "type": "file_progress",
                                     "id": file_id,
                                     "download_id": download_id,
-                                    "current": received,
+                                    "current": reported,
                                     "total": file_size
                                 })
 
                     self.wfile.flush()
-                    success = received == file_size
+                    success = received == file_size and remaining == 0
                     message = "发送完成" if success else "文件传输不完整"
 
                 except (OSError, ConnectionError) as e:
-                    message = str(e) or "连接中断"
+                    # 典型场景：切回微信触发 WinError 10054 远程主机强迫关闭连接
+                    if getattr(e, "winerror", None) == 10054:
+                        message = "连接被客户端重置（10054），可重新发起下载"
+                    else:
+                        message = str(e) or "连接中断"
 
                 finally:
                     with transfer_server.download_lock:
-                        task["success"] = success
-                        task["message"] = message
-                        task["current"] = received
+                        task["active_stream"] = False
+                        task["last_active_at"] = time.monotonic()
+                        final_current = max(task.get("current", 0), received)
+                        task["current"] = file_size if success else final_current
                         task["total"] = file_size
-                        task["status"] = "success" if success else "failed"
+                        if success:
+                            task["success"] = True
+                            task["message"] = message
+                            task["status"] = "success"
+                            task["event"].set()
+                        elif not task["event"].is_set():
+                            task["success"] = False
+                            task["message"] = message
+                            # 保持为 interrupted，允许浏览器再次请求续传而不立即判死
+                            task["status"] = "interrupted"
 
-                    task["event"].set()
+                    task["stream_lock"].release()
                     self.close_connection = True
 
                     if not success and not transfer_server.stop_event.is_set():
@@ -584,7 +682,7 @@ class FileTransferServer:
                             "type": "file_error",
                             "id": file_id,
                             "download_id": download_id,
-                            "current": received,
+                            "current": max(task.get("current", 0), received),
                             "total": file_size,
                             "message": message
                         })
@@ -607,7 +705,6 @@ class FileTransferServer:
                     return
 
                 accept_source = websocket_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-                # RFC 6455 WebSocket 握手规范要求使用 SHA-1 计算 Sec-WebSocket-Accept
                 accept_value = base64.b64encode(
                     hashlib.sha1(accept_source.encode("ascii"), usedforsecurity=True).digest()  # nosec B324
                 ).decode("ascii")
@@ -754,7 +851,6 @@ class FileTransferServer:
 
                 filename = safe_filename(query.get("filename", ["received_file"])[0])
 
-                # temp_path 仅用于异常清理；实际文件操作使用明确非空的 Path
                 temp_path: Path | None = None
                 last_notify_time = 0.0
 
@@ -776,7 +872,6 @@ class FileTransferServer:
                         f"{target.name}.{uuid.uuid4().hex}.part"
                     )
 
-                    # 记录临时文件路径，供异常清理使用
                     temp_path = temp_file_path
 
                     received = 0
@@ -787,7 +882,6 @@ class FileTransferServer:
                         file_size
                     )
 
-                    # 使用 Path.open 明确二进制模式，避免类型推断为文本文件
                     with temp_file_path.open("wb") as file:
                         while received < file_size:
 
@@ -819,13 +913,11 @@ class FileTransferServer:
                                     file_size
                                 )
 
-                        # 在文件关闭之前完成 flush
                         file.flush()
 
                     if transfer_server.stop_event.is_set():
                         raise ConnectionError("服务已停止")
 
-                    # 使用非空 Path 局部变量进行替换
                     os.replace(temp_file_path, target)
                     temp_path = None
 
@@ -974,6 +1066,9 @@ class FileTransferServer:
                         "download_url": download_url,
                         "started_event": threading.Event(),
                         "event": threading.Event(),
+                        "stream_lock": threading.Lock(),
+                        "active_stream": False,
+                        "last_active_at": time.monotonic(),
                         "success": False,
                         "message": "等待手机建立下载连接"
                     }
@@ -1008,9 +1103,23 @@ class FileTransferServer:
                             "手机未建立下载连接，请检查手机浏览器下载权限或拦截设置"
                         )
 
-                    completed = task["event"].wait(timeout=DOWNLOAD_TIMEOUT)
-                    if self.stop_event.is_set():
-                        raise RuntimeError("服务已停止")
+                    # 若发生 10054 中断并处于 interrupted，给浏览器续传窗口
+                    deadline = time.monotonic() + DOWNLOAD_TIMEOUT
+                    completed = False
+                    while time.monotonic() < deadline:
+                        if self.stop_event.is_set():
+                            raise RuntimeError("服务已停止")
+                        if task["event"].wait(timeout=1.0):
+                            completed = True
+                            break
+                        with self.download_lock:
+                            if task.get("status") == "interrupted" and (
+                                    time.monotonic() - task.get("last_active_at", 0.0)) > 20.0:
+                                task["status"] = "failed"
+                                task["success"] = False
+                                task["event"].set()
+                                completed = True
+                                break
 
                     if not completed:
                         raise TimeoutError("文件传输超时")
@@ -1463,6 +1572,7 @@ let socketGeneration = 0;
 let serverStopped = false;
 
 const receiveTasks = new Map();
+const triggeredDownloadIds = new Set();
 
 
 function fallbackCopyText(text) {
@@ -1679,6 +1789,30 @@ function connectReceiver() {
 }
 
 
+function triggerDownloadLink(task) {
+    if (!task.downloadUrl || serverStopped || IS_WECHAT) {
+        return;
+    }
+    const now = Date.now();
+    if (task.lastResumeAt && (now - task.lastResumeAt) < 2500) {
+        return;
+    }
+    task.lastResumeAt = now;
+
+    const link = document.createElement("a");
+    link.href = task.downloadUrl;
+    link.download = task.name;
+    link.style.display = "none";
+
+    document.body.appendChild(link);
+    link.click();
+
+    setTimeout(function() {
+        link.remove();
+    }, 1000);
+}
+
+
 document.addEventListener("visibilitychange", function() {
     if (!document.hidden && !serverStopped) {
         if (
@@ -1771,7 +1905,10 @@ function createReceiveTask(message) {
     manualLink.className = "manual-link";
     manualLink.href = message.download_url || "#";
     manualLink.download = message.name || "未知文件";
-    manualLink.textContent = "手动下载该文件";
+    manualLink.textContent = "继续 / 重新下载该文件";
+    manualLink.addEventListener("click", function() {
+        task.lastResumeAt = Date.now();
+    });
 
     info.appendChild(name);
     info.appendChild(size);
@@ -1797,7 +1934,9 @@ function createReceiveTask(message) {
         progressElement: inner,
         sizeElement: receivedSize,
         manualLinkElement: manualLink,
-        started: false
+        started: false,
+        lastProgressAt: 0,
+        lastResumeAt: 0
     };
 
     receiveTasks.set(downloadId, task);
@@ -1812,12 +1951,13 @@ function updateReceiveProgress(task, current, total) {
         current = Math.min(current, total);
     }
 
-    task.current = current;
+    task.current = Math.max(task.current || 0, current);
     task.size = total;
+    task.lastProgressAt = Date.now();
 
-    const percent = total > 0 ? Math.min(100, current * 100 / total) : 0;
+    const percent = total > 0 ? Math.min(100, task.current * 100 / total) : 0;
     task.progressElement.style.width = percent + "%";
-    task.sizeElement.textContent = formatSize(current) + " / " + formatSize(total);
+    task.sizeElement.textContent = formatSize(task.current) + " / " + formatSize(total);
 }
 
 
@@ -1827,6 +1967,7 @@ function updateReceiveStatus(task, status, message) {
     const labels = {
         waiting: "等待下载",
         sending: "正在下载",
+        interrupted: "连接已断开",
         success: "下载完成",
         failed: "下载失败"
     };
@@ -1845,7 +1986,7 @@ function updateReceiveStatus(task, status, message) {
     if (status === "success") {
         task.progressElement.style.background = "#16a34a";
         task.manualLinkElement.style.display = "none";
-    } else if (status === "failed") {
+    } else if (status === "failed" || status === "interrupted") {
         task.progressElement.style.background = "#dc2626";
         task.manualLinkElement.style.display =
             (!serverStopped && !IS_WECHAT && task.downloadUrl) ? "inline-block" : "none";
@@ -1881,22 +2022,9 @@ function startAutomaticDownload(message) {
     task.started = true;
     triggeredDownloadIds.add(task.downloadId);
     updateReceiveStatus(task, "waiting");
-
-    const link = document.createElement("a");
-    link.href = task.downloadUrl;
-    link.download = task.name;
-    link.style.display = "none";
-
-    document.body.appendChild(link);
-    link.click();
-
-    setTimeout(function() {
-        link.remove();
-    }, 1000);
+    triggerDownloadLink(task);
 }
 
-
-const triggeredDownloadIds = new Set();
 
 function handleTaskSnapshot(message) {
     const task = createReceiveTask(message);
@@ -1915,6 +2043,11 @@ function handleTaskSnapshot(message) {
         const total = Number(message.total || message.size || 0);
         updateReceiveProgress(task, total, total);
         updateReceiveStatus(task, "success");
+        return;
+    }
+
+    if (message.status === "interrupted") {
+        updateReceiveStatus(task, "interrupted", message.message || "切回微信导致连接中断，可点击下方继续下载");
         return;
     }
 
@@ -1948,7 +2081,7 @@ function handleServerMessage(message) {
         stopHeartbeat();
 
         receiveTasks.forEach(function(task) {
-            if (task.status === "waiting" || task.status === "sending") {
+            if (task.status === "waiting" || task.status === "sending" || task.status === "interrupted") {
                 updateReceiveStatus(task, "failed", "电脑端已停止服务");
             }
         });
@@ -1978,6 +2111,7 @@ function handleServerMessage(message) {
     if (message.type === "download_started") {
         const task = receiveTasks.get(message.download_id);
         if (task) {
+            task.lastProgressAt = Date.now();
             updateReceiveStatus(task, "sending");
         }
         setConnectionStatus("正在接收文件...", "connected");
@@ -2014,9 +2148,10 @@ function handleServerMessage(message) {
                     message.total || task.size
                 );
             }
-            updateReceiveStatus(task, "failed", message.message || "");
+            const isReset = (message.message || "").includes("10054") || (message.message || "").includes("重置");
+            updateReceiveStatus(task, isReset ? "interrupted" : "failed", message.message || "");
         }
-        setConnectionStatus("文件下载失败", "connected");
+        setConnectionStatus("连接中断，可点击继续下载", "connected");
         return;
     }
 
@@ -3040,8 +3175,10 @@ class FileTransferPage(QWidget):
         if file_id not in self.shared_files:
             return
 
+        prev = self.transfer_progress.get(file_id, {})
+        monotone_current = max(prev.get("current", 0), current)
         self.transfer_progress[file_id] = {
-            "current": current,
+            "current": monotone_current,
             "total": total,
             "status": "sending"
         }
