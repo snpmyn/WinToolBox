@@ -3204,7 +3204,7 @@ class FileTransferPage(QWidget):
 
         if self._no_mobile_hint_ready:
             self._set_network_sub_hint(
-                "手机未连 Wi-Fi 且微信点“继续访问”无反应？请让手机连同一 Wi-Fi（或电脑连手机热点），并点右上角「...」用系统浏览器打开",
+                "扫码打不开或无反应？请连同一 Wi-Fi（或电脑连手机热点），并改用手机浏览器打开",
                 is_error=False,
             )
         else:
