@@ -43,8 +43,9 @@ GRID_COL_SPACING = 12
 GRID_ROW_SPACING = 12
 GRID_ROW_HEIGHT = 76
 
-DOWNLOAD_START_TIMEOUT = 25
+DOWNLOAD_START_TIMEOUT = 30
 DOWNLOAD_TIMEOUT = 3600
+INTERRUPTED_GRACE_SECONDS = 300.0
 PROGRESS_NOTIFY_INTERVAL = 0.12
 
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$", re.IGNORECASE)
@@ -361,6 +362,12 @@ class FileTransferServer:
         class RequestHandler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
+            def handle(self) -> None:
+                try:
+                    super().handle()
+                except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+                    self.close_connection = True
+
             # noinspection PyShadowingBuiltins
             def log_message(self, format: str, *args: Any) -> None:
                 pass
@@ -537,7 +544,6 @@ class FileTransferServer:
                     self.close_connection = True
                     return
 
-                # 切后台触发 WinError 10054 时，旧连接可能刚断开，等待最多 4 秒释放 stream_lock
                 if not task["stream_lock"].acquire(timeout=4.0):
                     self.send_error(409, "Download Stream Busy")
                     self.close_connection = True
@@ -561,7 +567,6 @@ class FileTransferServer:
                     if is_partial:
                         task["current"] = max(task.get("current", 0), start_offset)
                     else:
-                        # 即使未带 Range，也不回退已上报的最大进度，保持单调
                         task["current"] = max(task.get("current", 0), 0)
 
                 received = start_offset
@@ -590,10 +595,6 @@ class FileTransferServer:
                     self.send_header("Accept-Ranges", "bytes")
                     self.send_header("Content-Type", "application/octet-stream")
                     self.send_header("Content-Length", str(bytes_to_send))
-                    self.send_header(
-                        "Content-Disposition",
-                        "attachment; filename*=UTF-8''" + quote(file_path.name)
-                    )
                     self.send_header("Cache-Control", "no-store")
                     self.send_header("Connection", "close")
                     self.end_headers()
@@ -650,9 +651,8 @@ class FileTransferServer:
                     message = "发送完成" if success else "文件传输不完整"
 
                 except (OSError, ConnectionError) as e:
-                    # 典型场景：切回微信触发 WinError 10054 远程主机强迫关闭连接
                     if getattr(e, "winerror", None) == 10054:
-                        message = "连接被客户端重置（10054），可重新发起下载"
+                        message = "切屏导致连接重置，切回后自动续传"
                     else:
                         message = str(e) or "连接中断"
 
@@ -671,7 +671,6 @@ class FileTransferServer:
                         elif not task["event"].is_set():
                             task["success"] = False
                             task["message"] = message
-                            # 保持为 interrupted，允许浏览器再次请求续传而不立即判死
                             task["status"] = "interrupted"
 
                     task["stream_lock"].release()
@@ -798,27 +797,6 @@ class FileTransferServer:
                     except (OSError, ConnectionError):
                         pass
                     return
-
-                if msg_type != "download_unavailable":
-                    return
-
-                download_id = message.get("download_id", "")
-                if not isinstance(download_id, str) or not download_id:
-                    return
-
-                with transfer_server.download_lock:
-                    task = transfer_server.active_downloads.get(download_id)
-                    if task is None or task["started_event"].is_set():
-                        return
-
-                    task["success"] = False
-                    task["status"] = "failed"
-                    task["message"] = (
-                        "手机端当前为微信内置浏览器，不支持自动下载；"
-                        "请在系统浏览器打开页面后重新点击「开始传输」"
-                    )
-
-                task["event"].set()
 
             @staticmethod
             def recv_exact(connection: socket.socket, length: int) -> bytes:
@@ -1103,7 +1081,6 @@ class FileTransferServer:
                             "手机未建立下载连接，请检查手机浏览器下载权限或拦截设置"
                         )
 
-                    # 若发生 10054 中断并处于 interrupted，给浏览器续传窗口
                     deadline = time.monotonic() + DOWNLOAD_TIMEOUT
                     completed = False
                     while time.monotonic() < deadline:
@@ -1113,8 +1090,11 @@ class FileTransferServer:
                             completed = True
                             break
                         with self.download_lock:
-                            if task.get("status") == "interrupted" and (
-                                    time.monotonic() - task.get("last_active_at", 0.0)) > 20.0:
+                            if (
+                                    task.get("status") == "interrupted"
+                                    and not task.get("active_stream", False)
+                                    and (time.monotonic() - task.get("last_active_at", 0.0)) > INTERRUPTED_GRACE_SECONDS
+                            ):
                                 task["status"] = "failed"
                                 task["success"] = False
                                 task["event"].set()
@@ -1480,6 +1460,10 @@ MOBILE_HTML = r"""
             font-size: 12px;
             color: #2563eb;
             text-decoration: underline;
+            cursor: pointer;
+            background: none;
+            border: none;
+            padding: 0;
         }
     </style>
 </head>
@@ -1539,7 +1523,7 @@ MOBILE_HTML = r"""
         </div>
 
         <div class="tip">
-            电脑点击「开始传输」后，文件会自动下载到手机。
+            电脑点击「开始传输」后，文件会自动下载并保存到手机。
         </div>
 
     </div>
@@ -1572,7 +1556,6 @@ let socketGeneration = 0;
 let serverStopped = false;
 
 const receiveTasks = new Map();
-const triggeredDownloadIds = new Set();
 
 
 function fallbackCopyText(text) {
@@ -1594,6 +1577,7 @@ function fallbackCopyText(text) {
 
 if (IS_WECHAT) {
     wechatWarning.style.display = "block";
+    setConnectionStatus("请在系统浏览器中打开此页面接收文件", "connecting");
     if (copyPageUrlBtn) {
         copyPageUrlBtn.addEventListener("click", function() {
             const fullUrl = location.href;
@@ -1680,7 +1664,7 @@ function startHeartbeat(ws, generation) {
 
 
 function scheduleReconnect(immediate = false) {
-    if (serverStopped || document.hidden) {
+    if (IS_WECHAT || serverStopped || document.hidden) {
         return;
     }
 
@@ -1706,7 +1690,7 @@ function scheduleReconnect(immediate = false) {
 
 
 function connectReceiver() {
-    if (serverStopped) {
+    if (IS_WECHAT || serverStopped) {
         return;
     }
 
@@ -1739,12 +1723,7 @@ function connectReceiver() {
         }
         reconnectDelay = 800;
         startHeartbeat(ws, generation);
-        setConnectionStatus(
-            IS_WECHAT
-                ? "已连接电脑 🟢 请在系统浏览器中接收文件"
-                : "已连接电脑 🟢 等待接收文件",
-            "connected"
-        );
+        setConnectionStatus("已连接电脑 🟢 等待接收文件", "connected");
     };
 
     ws.onmessage = function(event) {
@@ -1789,19 +1768,17 @@ function connectReceiver() {
 }
 
 
-function triggerDownloadLink(task) {
-    if (!task.downloadUrl || serverStopped || IS_WECHAT) {
+function saveBlobToDevice(task) {
+    if (!task.chunks || task.chunks.length === 0 || task.saved) {
         return;
     }
-    const now = Date.now();
-    if (task.lastResumeAt && (now - task.lastResumeAt) < 2500) {
-        return;
-    }
-    task.lastResumeAt = now;
+    task.saved = true;
+    const blob = new Blob(task.chunks, { type: "application/octet-stream" });
+    const objectUrl = URL.createObjectURL(blob);
 
     const link = document.createElement("a");
-    link.href = task.downloadUrl;
-    link.download = task.name;
+    link.href = objectUrl;
+    link.download = task.name || "received_file";
     link.style.display = "none";
 
     document.body.appendChild(link);
@@ -1809,12 +1786,149 @@ function triggerDownloadLink(task) {
 
     setTimeout(function() {
         link.remove();
-    }, 1000);
+        URL.revokeObjectURL(objectUrl);
+    }, 3000);
+}
+
+
+async function streamDownloadTask(task) {
+    if (!task.downloadUrl || serverStopped || IS_WECHAT) {
+        return;
+    }
+    if (task.status === "success" || task.downloading) {
+        return;
+    }
+
+    task.downloading = true;
+    task.abortController = new AbortController();
+    updateReceiveStatus(task, "sending", task.receivedBytes > 0 ? "正在续传..." : "正在下载");
+
+    try {
+        while (!serverStopped && task.status !== "success") {
+            if (document.hidden) {
+                task.pausedForBackground = true;
+                updateReceiveStatus(task, "interrupted", "切到后台暂停，切回后自动续传");
+                break;
+            }
+
+            const headers = {};
+            const startByte = task.receivedBytes || 0;
+            if (startByte > 0 && task.size > 0 && startByte < task.size) {
+                headers["Range"] = "bytes=" + startByte + "-" + (task.size - 1);
+            }
+
+            const resp = await fetch(task.downloadUrl, {
+                method: "GET",
+                headers: headers,
+                cache: "no-store",
+                signal: task.abortController.signal
+            });
+
+            if (resp.status === 410) {
+                if (task.receivedBytes >= task.size && task.size > 0) {
+                    updateReceiveProgress(task, task.size, task.size);
+                    updateReceiveStatus(task, "success", "下载完成");
+                    saveBlobToDevice(task);
+                } else {
+                    updateReceiveStatus(task, "failed", "任务已完成，请重新从电脑发起");
+                }
+                break;
+            }
+
+            if (!resp.ok && resp.status !== 206) {
+                throw new Error("HTTP " + resp.status);
+            }
+
+            if (resp.status === 200 && startByte > 0) {
+                task.chunks = [];
+                task.receivedBytes = 0;
+            }
+
+            const contentLength = Number(resp.headers.get("Content-Length") || 0);
+            if (!task.size && contentLength > 0) {
+                task.size = startByte + contentLength;
+            }
+
+            if (!resp.body || !resp.body.getReader) {
+                const buf = await resp.arrayBuffer();
+                const bytes = new Uint8Array(buf);
+                if (bytes.byteLength > 0) {
+                    task.chunks.push(bytes);
+                    task.receivedBytes += bytes.byteLength;
+                    updateReceiveProgress(task, task.receivedBytes, task.size || task.receivedBytes);
+                }
+            } else {
+                const reader = resp.body.getReader();
+                while (true) {
+                    if (serverStopped) {
+                        throw new Error("电脑端已停止服务");
+                    }
+                    if (document.hidden) {
+                        task.pausedForBackground = true;
+                        try { reader.cancel(); } catch (_) {}
+                        updateReceiveStatus(task, "interrupted", "切到后台暂停，切回后自动续传");
+                        break;
+                    }
+                    const { done, value } = await reader.read();
+                    if (done) {
+                        break;
+                    }
+                    if (value && value.byteLength > 0) {
+                        task.chunks.push(value);
+                        task.receivedBytes += value.byteLength;
+                        updateReceiveProgress(task, task.receivedBytes, task.size || task.receivedBytes);
+                    }
+                }
+            }
+
+            if (document.hidden) {
+                break;
+            }
+
+            if (task.size > 0 && task.receivedBytes >= task.size) {
+                updateReceiveProgress(task, task.size, task.size);
+                updateReceiveStatus(task, "success", "下载完成");
+                saveBlobToDevice(task);
+                break;
+            }
+
+            if (task.size === 0 && task.receivedBytes > 0) {
+                updateReceiveProgress(task, task.receivedBytes, task.receivedBytes);
+                updateReceiveStatus(task, "success", "下载完成");
+                saveBlobToDevice(task);
+                break;
+            }
+
+            await new Promise(r => setTimeout(r, 250));
+        }
+    } catch (err) {
+        if (serverStopped) {
+            updateReceiveStatus(task, "failed", "电脑端已停止服务");
+        } else if (document.hidden) {
+            task.pausedForBackground = true;
+            updateReceiveStatus(task, "interrupted", "切屏导致连接中断，切回后自动续传");
+        } else {
+            updateReceiveStatus(task, "interrupted", "连接已断开，可点击继续下载");
+        }
+    } finally {
+        task.downloading = false;
+        task.abortController = null;
+    }
 }
 
 
 document.addEventListener("visibilitychange", function() {
-    if (!document.hidden && !serverStopped) {
+    if (document.hidden) {
+        receiveTasks.forEach(function(task) {
+            if (task.downloading && task.abortController) {
+                task.pausedForBackground = true;
+                try { task.abortController.abort(); } catch (_) {}
+            }
+        });
+        return;
+    }
+
+    if (!serverStopped && !IS_WECHAT) {
         if (
             !websocket ||
             (
@@ -1824,29 +1938,27 @@ document.addEventListener("visibilitychange", function() {
         ) {
             scheduleReconnect(true);
         }
+
+        receiveTasks.forEach(function(task) {
+            if (
+                !task.downloading &&
+                task.status !== "success" &&
+                task.status !== "failed" &&
+                task.downloadUrl
+            ) {
+                task.pausedForBackground = false;
+                streamDownloadTask(task);
+            }
+        });
     }
 });
 
 window.addEventListener("online", function() {
-    if (!serverStopped) {
+    if (!serverStopped && !IS_WECHAT) {
         reconnectDelay = 800;
         scheduleReconnect(true);
     }
 });
-
-
-function sendWebSocketMessage(message) {
-    const ws = websocket;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-        try {
-            ws.send(JSON.stringify(message));
-            return true;
-        } catch (e) {
-            return false;
-        }
-    }
-    return false;
-}
 
 
 function createReceiveTask(message) {
@@ -1901,21 +2013,17 @@ function createReceiveTask(message) {
     const total = Number(message.size || message.total || 0);
     receivedSize.textContent = formatSize(0) + " / " + formatSize(total);
 
-    const manualLink = document.createElement("a");
-    manualLink.className = "manual-link";
-    manualLink.href = message.download_url || "#";
-    manualLink.download = message.name || "未知文件";
-    manualLink.textContent = "继续 / 重新下载该文件";
-    manualLink.addEventListener("click", function() {
-        task.lastResumeAt = Date.now();
-    });
+    const manualBtn = document.createElement("button");
+    manualBtn.type = "button";
+    manualBtn.className = "manual-link";
+    manualBtn.textContent = "继续 / 重新下载该文件";
 
     info.appendChild(name);
     info.appendChild(size);
     info.appendChild(status);
     info.appendChild(receiveProgress);
     info.appendChild(receivedSize);
-    info.appendChild(manualLink);
+    info.appendChild(manualBtn);
 
     item.appendChild(icon);
     item.appendChild(info);
@@ -1927,17 +2035,27 @@ function createReceiveTask(message) {
         name: message.name || "未知文件",
         size: total,
         current: 0,
+        receivedBytes: 0,
+        chunks: [],
+        saved: false,
+        downloading: false,
+        pausedForBackground: false,
+        abortController: null,
         status: "waiting",
         downloadUrl: message.download_url || "",
         item: item,
         statusElement: status,
         progressElement: inner,
         sizeElement: receivedSize,
-        manualLinkElement: manualLink,
-        started: false,
-        lastProgressAt: 0,
-        lastResumeAt: 0
+        manualLinkElement: manualBtn
     };
+
+    manualBtn.addEventListener("click", function() {
+        if (!serverStopped && !IS_WECHAT && task.downloadUrl && !task.downloading) {
+            task.pausedForBackground = false;
+            streamDownloadTask(task);
+        }
+    });
 
     receiveTasks.set(downloadId, task);
     return task;
@@ -1953,7 +2071,6 @@ function updateReceiveProgress(task, current, total) {
 
     task.current = Math.max(task.current || 0, current);
     task.size = total;
-    task.lastProgressAt = Date.now();
 
     const percent = total > 0 ? Math.min(100, task.current * 100 / total) : 0;
     task.progressElement.style.width = percent + "%";
@@ -1979,10 +2096,6 @@ function updateReceiveStatus(task, status, message) {
 
     task.statusElement.textContent = text;
 
-    if (task.downloadUrl) {
-        task.manualLinkElement.href = task.downloadUrl;
-    }
-
     if (status === "success") {
         task.progressElement.style.background = "#16a34a";
         task.manualLinkElement.style.display = "none";
@@ -1998,31 +2111,22 @@ function updateReceiveStatus(task, status, message) {
 
 
 function startAutomaticDownload(message) {
+    if (IS_WECHAT) {
+        return;
+    }
+
     const task = createReceiveTask(message);
     if (!task) {
         return;
     }
 
     task.downloadUrl = message.download_url || task.downloadUrl;
-    if (task.started) {
+    if (task.status === "success" || task.downloading) {
         return;
     }
 
-    if (IS_WECHAT) {
-        task.started = true;
-        updateReceiveStatus(task, "failed", "请在系统浏览器中打开页面");
-        setConnectionStatus("请在系统浏览器中打开此页面后重新传输", "connected");
-        sendWebSocketMessage({
-            type: "download_unavailable",
-            download_id: message.download_id
-        });
-        return;
-    }
-
-    task.started = true;
-    triggeredDownloadIds.add(task.downloadId);
     updateReceiveStatus(task, "waiting");
-    triggerDownloadLink(task);
+    streamDownloadTask(task);
 }
 
 
@@ -2033,21 +2137,14 @@ function handleTaskSnapshot(message) {
     }
 
     task.downloadUrl = message.download_url || task.downloadUrl;
-    updateReceiveProgress(
-        task,
-        message.current || 0,
-        message.total || message.size || 0
-    );
-
-    if (message.status === "success") {
-        const total = Number(message.total || message.size || 0);
-        updateReceiveProgress(task, total, total);
-        updateReceiveStatus(task, "success");
-        return;
+    if (message.total || message.size) {
+        task.size = Number(message.total || message.size || 0);
     }
 
-    if (message.status === "interrupted") {
-        updateReceiveStatus(task, "interrupted", message.message || "切回微信导致连接中断，可点击下方继续下载");
+    if (message.status === "success") {
+        const total = Number(message.total || message.size || task.size || 0);
+        updateReceiveProgress(task, total, total);
+        updateReceiveStatus(task, "success");
         return;
     }
 
@@ -2056,16 +2153,8 @@ function handleTaskSnapshot(message) {
         return;
     }
 
-    if (message.status === "sending") {
-        task.started = true;
-        triggeredDownloadIds.add(task.downloadId);
-        updateReceiveStatus(task, "sending");
-        return;
-    }
-
-    if (!task.started && !triggeredDownloadIds.has(task.downloadId) && message.download_url) {
-        triggeredDownloadIds.add(task.downloadId);
-        startAutomaticDownload(message);
+    if (task.status !== "success" && !task.downloading && task.downloadUrl) {
+        streamDownloadTask(task);
     }
 }
 
@@ -2081,7 +2170,10 @@ function handleServerMessage(message) {
         stopHeartbeat();
 
         receiveTasks.forEach(function(task) {
-            if (task.status === "waiting" || task.status === "sending" || task.status === "interrupted") {
+            if (task.abortController) {
+                try { task.abortController.abort(); } catch (_) {}
+            }
+            if (task.status !== "success") {
                 updateReceiveStatus(task, "failed", "电脑端已停止服务");
             }
         });
@@ -2110,8 +2202,7 @@ function handleServerMessage(message) {
 
     if (message.type === "download_started") {
         const task = receiveTasks.get(message.download_id);
-        if (task) {
-            task.lastProgressAt = Date.now();
+        if (task && task.status !== "success") {
             updateReceiveStatus(task, "sending");
         }
         setConnectionStatus("正在接收文件...", "connected");
@@ -2119,39 +2210,25 @@ function handleServerMessage(message) {
     }
 
     if (message.type === "file_progress") {
-        const task = receiveTasks.get(message.download_id);
-        if (task) {
-            updateReceiveProgress(task, message.current, message.total);
-            updateReceiveStatus(task, "sending");
-        }
+        setConnectionStatus("正在接收文件...", "connected");
         return;
     }
 
     if (message.type === "file_end") {
         const task = receiveTasks.get(message.download_id);
-        if (task) {
-            const total = Number(message.total || task.size || 0);
-            updateReceiveProgress(task, total, total);
-            updateReceiveStatus(task, "success");
+        if (task && task.size > 0 && task.receivedBytes >= task.size && task.status !== "success") {
+            updateReceiveProgress(task, task.size, task.size);
+            updateReceiveStatus(task, "success", "下载完成");
+            saveBlobToDevice(task);
         }
-        setConnectionStatus("文件接收完成 🟢 等待下一个文件", "connected");
         return;
     }
 
     if (message.type === "file_error") {
         const task = receiveTasks.get(message.download_id);
-        if (task) {
-            if (message.current !== undefined) {
-                updateReceiveProgress(
-                    task,
-                    message.current,
-                    message.total || task.size
-                );
-            }
-            const isReset = (message.message || "").includes("10054") || (message.message || "").includes("重置");
-            updateReceiveStatus(task, isReset ? "interrupted" : "failed", message.message || "");
+        if (task && task.status !== "success" && !task.downloading) {
+            updateReceiveStatus(task, "interrupted", message.message || "连接已断开，切回后自动续传");
         }
-        setConnectionStatus("连接中断，可点击继续下载", "connected");
         return;
     }
 
@@ -2267,7 +2344,9 @@ function uploadFile(file) {
 }
 
 
-connectReceiver();
+if (!IS_WECHAT) {
+    connectReceiver();
+}
 </script>
 
 </body>
