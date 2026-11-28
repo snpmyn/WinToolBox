@@ -3200,11 +3200,11 @@ class FileTransferPage(QWidget):
             return
 
         self.server_status.setText(f"服务运行中 · {endpoint} · 等待手机扫码")
-        self.server_status.setStyleSheet("color: #2563eb; font-weight: 500;")
+        self.server_status.setStyleSheet("color: #1d4ed8; font-weight: 500;")
 
         if self._no_mobile_hint_ready:
             self._set_network_sub_hint(
-                "扫码打不开或无反应？请连同一 Wi-Fi（或电脑连手机热点），并改用手机浏览器打开",
+                "扫码打不开或无反应？请连同一 Wi-Fi（或电脑连手机热点）并改用手机浏览器打开",
                 is_error=False,
             )
         else:
