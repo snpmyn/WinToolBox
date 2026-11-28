@@ -9,6 +9,7 @@ pip install -r requirements.txt
 ## 注解
 
 ```
+@staticmethod
 # noinspection DuplicatedCode
 ```
 
