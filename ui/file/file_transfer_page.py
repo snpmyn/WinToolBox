@@ -1356,6 +1356,8 @@ MOBILE_HTML = r"""
             font-size: 15px;
             font-weight: 600;
             cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
             box-shadow: 0 4px 12px rgba(37, 99, 235, 0.2);
             transition: transform 0.1s ease, background-color 0.15s ease;
         }
@@ -1428,13 +1430,13 @@ MOBILE_HTML = r"""
         .upload-result-detail {
             margin-top: 4px;
             padding-left: 16px;
+            padding-right: 16px;
             font-size: 12px;
             line-height: 1.5;
             color: #64748b;
-            overflow-wrap: anywhere;
-            word-break: break-word;
-            text-align: justify;
-            text-justify: inter-ideograph;
+            white-space: nowrap;
+            overflow: hidden;
+            text-align: left;
             display: none;
         }
 
@@ -1668,6 +1670,7 @@ MOBILE_HTML = r"""
             font-size: 12px;
             font-weight: 600;
             cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
         }
 
         .copy-link-btn:active {
@@ -1691,6 +1694,7 @@ MOBILE_HTML = r"""
             border: 1px solid #bfdbfe;
             border-radius: 6px;
             cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
         }
 
         .manual-link:active {
@@ -1929,15 +1933,10 @@ async function idbClearAllChunks() {
 }
 
 
-function getAdaptiveNameBudget(baseMax = 28) {
-    const vw = window.innerWidth || 390;
-    if (vw <= 360) {
-        return Math.max(16, baseMax - 8);
-    }
-    if (vw >= 560) {
-        return baseMax + 10;
-    }
-    return Math.round(baseMax + ((vw - 360) / 200) * 10);
+function getAdaptiveWeightLimit(availPx = 0) {
+    const measured = availPx > 0 ? availPx : Math.max(140, (window.innerWidth || 390) - 92);
+    // 12px 字体下，全角中文约 12px（权重 2），半角字符约 6.2px（权重 1），留出安全余量防折行
+    return Math.max(20, Math.floor((measured - 6) / 6.2));
 }
 
 function getWeightedLength(str) {
@@ -1974,9 +1973,9 @@ function truncateWeightedStart(str, maxWeight) {
     return out;
 }
 
-function formatMiddleEllipsis(text, baseMax = 28) {
+function formatMiddleEllipsis(text, _baseMax = 28, availPx = 0, suffixWeight = 0) {
     const str = String(text || "");
-    const maxWeight = getAdaptiveNameBudget(baseMax) * 1.4;
+    const maxWeight = Math.max(14, getAdaptiveWeightLimit(availPx) - suffixWeight);
     if (getWeightedLength(str) <= maxWeight) {
         return str;
     }
@@ -1987,10 +1986,10 @@ function formatMiddleEllipsis(text, baseMax = 28) {
     const base = hasExt ? str.slice(0, dotIdx) : str;
 
     const extWeight = getWeightedLength(ext);
-    const ellipsisWeight = 1.4;
-    const availWeight = Math.max(10, maxWeight - extWeight - ellipsisWeight);
-    const headWeight = Math.ceil(availWeight * 0.58);
-    const tailWeight = Math.max(4, availWeight - headWeight);
+    const ellipsisWeight = 2;
+    const availWeight = Math.max(8, maxWeight - extWeight - ellipsisWeight);
+    const headWeight = Math.ceil(availWeight * 0.56);
+    const tailWeight = Math.max(3, availWeight - headWeight);
 
     const head = truncateWeightedEnd(base, headWeight);
     const tail = truncateWeightedStart(base, tailWeight);
@@ -2000,17 +1999,34 @@ function formatMiddleEllipsis(text, baseMax = 28) {
     return head + "…" + tail + ext;
 }
 
+function getUploadDetailAvailPx() {
+    const cardWidth = uploadResult.clientWidth || Math.min(600, window.innerWidth || 390) - 32;
+    // 左右各距卡片外侧 28px，内部左右各有 16px padding，实际内容宽为 cardWidth - 56
+    return Math.max(120, cardWidth - 56);
+}
+
 function refreshAdaptiveLabelsOnResize() {
     receiveTasks.forEach(function(task) {
         if (task && task.nameElement && task.name) {
-            task.nameElement.textContent = formatMiddleEllipsis(task.name, 28);
+            const avail = task.nameElement.clientWidth || 0;
+            task.nameElement.textContent = formatMiddleEllipsis(task.name, 28, avail);
         }
     });
 
     if (uploadResult.style.display === "block" && uploadResultTitle.textContent === "上传成功" && lastUploadSuccessRawName) {
-        renderUploadBanner("上传成功", formatMiddleEllipsis(lastUploadSuccessRawName, 26), "success");
+        renderUploadBanner(
+            "上传成功",
+            formatMiddleEllipsis(lastUploadSuccessRawName, 26, getUploadDetailAvailPx()),
+            "success"
+        );
     } else if (serverStopped && uploadResult.style.display === "block" && !isUploading && lastUploadSuccessRawName) {
-        renderUploadBanner("已断开", formatMiddleEllipsis(lastUploadSuccessRawName, 26) + " 上传成功", "disconnected");
+        const suffix = " 上传成功";
+        const suffixW = getWeightedLength(suffix);
+        renderUploadBanner(
+            "已断开",
+            formatMiddleEllipsis(lastUploadSuccessRawName, 26, getUploadDetailAvailPx(), suffixW) + suffix,
+            "disconnected"
+        );
     }
 }
 
@@ -2076,7 +2092,13 @@ function applyStoppedUploadUI() {
     if (isUploading) {
         renderUploadBanner("已断开", "当前文件上传已中断", "disconnected");
     } else if (lastUploadSuccessRawName) {
-        renderUploadBanner("已断开", formatMiddleEllipsis(lastUploadSuccessRawName, 26) + " 上传成功", "disconnected");
+        const suffix = " 上传成功";
+        const suffixW = getWeightedLength(suffix);
+        renderUploadBanner(
+            "已断开",
+            formatMiddleEllipsis(lastUploadSuccessRawName, 26, getUploadDetailAvailPx(), suffixW) + suffix,
+            "disconnected"
+        );
     } else if (uploadResult.style.display === "block" && uploadResultDetail.textContent) {
         renderUploadBanner("已断开", uploadResultDetail.textContent, "disconnected");
     } else {
@@ -2891,7 +2913,7 @@ fileInput.addEventListener("change", async function() {
         }
 
         const file = files[i];
-        const shortName = formatMiddleEllipsis(file.name, 26);
+        const shortName = formatMiddleEllipsis(file.name, 26, getUploadDetailAvailPx());
         progress.classList.remove("stopped");
         progress.style.display = "block";
         progressInner.style.width = "0%";
@@ -2943,7 +2965,7 @@ function uploadFile(file) {
             "/upload?token=" + encodeURIComponent(TOKEN) +
             "&filename=" + encodeURIComponent(file.name);
 
-        const shortName = formatMiddleEllipsis(file.name, 26);
+        const shortName = formatMiddleEllipsis(file.name, 26, getUploadDetailAvailPx());
 
         xhr.open("POST", url, true);
 
