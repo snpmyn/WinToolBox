@@ -11,6 +11,7 @@ pip install -r requirements.txt
 ```
 @staticmethod
 # noinspection DuplicatedCode
+# noinspection PyShadowingBuiltins
 ```
 
 ## 打包
