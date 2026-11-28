@@ -1326,6 +1326,7 @@ MOBILE_HTML = r"""
             font-size: 13px;
             line-height: 1.5;
             word-break: break-all;
+            display: none;
         }
 
         .file-item {
@@ -1582,9 +1583,7 @@ MOBILE_HTML = r"""
             <div class="progress-inner" id="progressInner"></div>
         </div>
 
-        <div class="status" id="uploadStatus">
-            选择文件后即可上传到电脑
-        </div>
+        <div class="status" id="uploadStatus"></div>
 
         <div class="tip">支持多选文件，上传后存入电脑接收目录。</div>
 
@@ -1631,6 +1630,12 @@ let socketGeneration = 0;
 let serverStopped = false;
 
 const receiveTasks = new Map();
+
+
+function setUploadStatusText(text) {
+    uploadStatus.textContent = text;
+    uploadStatus.style.display = text ? "block" : "none";
+}
 
 
 function fallbackCopyText(text) {
@@ -2345,7 +2350,7 @@ function handleServerMessage(message) {
 
 fileInput.addEventListener("change", async function() {
     if (serverStopped) {
-        uploadStatus.textContent = "电脑端已停止服务 · 无法上传";
+        setUploadStatusText("电脑端已停止服务 · 无法上传");
         fileInput.value = "";
         return;
     }
@@ -2367,8 +2372,9 @@ fileInput.addEventListener("change", async function() {
         const file = files[i];
         progress.style.display = "block";
         progressInner.style.width = "0%";
-        uploadStatus.textContent =
-            "正在上传 (" + (i + 1) + "/" + files.length + ")：" + file.name;
+        setUploadStatusText(
+            "正在上传 (" + (i + 1) + "/" + files.length + ")：" + file.name
+        );
 
         try {
             await uploadFile(file);
@@ -2376,8 +2382,9 @@ fileInput.addEventListener("change", async function() {
         } catch (error) {
             failCount++;
             failedNames.push(file.name);
-            uploadStatus.textContent =
-                file.name + " 上传失败：" + error.message;
+            setUploadStatusText(
+                file.name + " 上传失败：" + error.message
+            );
         }
     }
 
@@ -2386,7 +2393,7 @@ fileInput.addEventListener("change", async function() {
         if (failedNames.length > 0) {
             summary += "（失败：" + failedNames.join("、") + "）";
         }
-        uploadStatus.textContent = summary;
+        setUploadStatusText(summary);
     }
 
     fileInput.value = "";
@@ -2406,10 +2413,11 @@ function uploadFile(file) {
             if (event.lengthComputable) {
                 const percent = Math.floor(event.loaded * 100 / event.total);
                 progressInner.style.width = percent + "%";
-                uploadStatus.textContent =
+                setUploadStatusText(
                     "正在上传：" + file.name +
                     "  " + formatSize(event.loaded) +
-                    " / " + formatSize(event.total);
+                    " / " + formatSize(event.total)
+                );
             }
         };
 
@@ -2424,7 +2432,7 @@ function uploadFile(file) {
 
             if (xhr.status >= 200 && xhr.status < 300 && result.success) {
                 progressInner.style.width = "100%";
-                uploadStatus.textContent = file.name + " 上传成功";
+                setUploadStatusText(file.name + " 上传成功");
                 resolve();
             } else {
                 reject(new Error(result.message || "上传失败"));
