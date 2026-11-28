@@ -1330,8 +1330,7 @@ MOBILE_HTML = r"""
 
         .file-item {
             display: flex;
-            align-items: flex-start;
-            gap: 12px;
+            flex-direction: column;
             padding: 14px 0;
             border-bottom: 1px solid #f1f5f9;
         }
@@ -1343,6 +1342,13 @@ MOBILE_HTML = r"""
         .file-item:last-child {
             border-bottom: none;
             padding-bottom: 2px;
+        }
+
+        .file-head {
+            display: flex;
+            align-items: stretch;
+            gap: 12px;
+            min-height: 40px;
         }
 
         .file-icon {
@@ -1358,22 +1364,33 @@ MOBILE_HTML = r"""
             font-size: 19px;
         }
 
-        .file-info {
+        .file-meta {
             flex: 1;
             min-width: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            min-height: 40px;
         }
 
         .file-name {
             font-size: 14px;
             font-weight: 600;
+            line-height: 1.25;
             color: #0f172a;
-            word-break: break-all;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         .file-size {
-            margin-top: 3px;
             color: #94a3b8;
             font-size: 12px;
+            line-height: 1.2;
+        }
+
+        .file-body {
+            margin-top: 8px;
         }
 
         .empty {
@@ -1450,7 +1467,6 @@ MOBILE_HTML = r"""
         .received-status {
             color: #475569;
             font-size: 12px;
-            margin-top: 7px;
             line-height: 1.5;
             word-break: break-all;
         }
@@ -1458,7 +1474,7 @@ MOBILE_HTML = r"""
         .receive-progress {
             width: 100%;
             height: 7px;
-            margin-top: 8px;
+            margin-top: 7px;
             background: #e2e8f0;
             border-radius: 999px;
             overflow: hidden;
@@ -2048,12 +2064,15 @@ function createReceiveTask(message) {
     item.className = "file-item";
     item.id = "receiving-" + downloadId;
 
+    const head = document.createElement("div");
+    head.className = "file-head";
+
     const icon = document.createElement("div");
     icon.className = "file-icon";
     icon.textContent = "📄";
 
-    const info = document.createElement("div");
-    info.className = "file-info";
+    const meta = document.createElement("div");
+    meta.className = "file-meta";
 
     const name = document.createElement("div");
     name.className = "file-name";
@@ -2062,6 +2081,15 @@ function createReceiveTask(message) {
     const size = document.createElement("div");
     size.className = "file-size";
     size.textContent = formatSize(message.size || message.total || 0);
+
+    meta.appendChild(name);
+    meta.appendChild(size);
+
+    head.appendChild(icon);
+    head.appendChild(meta);
+
+    const body = document.createElement("div");
+    body.className = "file-body";
 
     const status = document.createElement("div");
     status.className = "received-status";
@@ -2084,15 +2112,13 @@ function createReceiveTask(message) {
     manualBtn.className = "manual-link";
     manualBtn.textContent = "继续 / 重新下载该文件";
 
-    info.appendChild(name);
-    info.appendChild(size);
-    info.appendChild(status);
-    info.appendChild(receiveProgress);
-    info.appendChild(receivedSize);
-    info.appendChild(manualBtn);
+    body.appendChild(status);
+    body.appendChild(receiveProgress);
+    body.appendChild(receivedSize);
+    body.appendChild(manualBtn);
 
-    item.appendChild(icon);
-    item.appendChild(info);
+    item.appendChild(head);
+    item.appendChild(body);
     receivedList.appendChild(item);
 
     const task = {
@@ -2503,7 +2529,7 @@ class SharedFileCard(QFrame):
         layout.setContentsMargins(11, 7, 11, 8)
         layout.setSpacing(4)
 
-        self.name_label = QLabel(f"📄 {file_name}")
+        self.name_label = QLabel(file_name)
         self.name_label.setToolTip(file_name)
         self.name_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.name_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
