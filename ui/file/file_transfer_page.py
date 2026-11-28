@@ -1399,18 +1399,72 @@ MOBILE_HTML = r"""
             background: #94a3b8;
         }
 
-        .status {
+        .upload-result {
             margin-top: 10px;
-            color: #475569;
-            font-size: 13px;
-            line-height: 1.5;
-            overflow-wrap: anywhere;
-            word-break: break-word;
+            padding: 10px 12px;
+            border-radius: 10px;
+            border: 1px solid #e2e8f0;
+            background: #f8fafc;
             display: none;
         }
 
-        .status.stopped {
+        .upload-result-top {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 13px;
+            font-weight: 600;
+            color: #334155;
+        }
+
+        .upload-result-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            flex-shrink: 0;
+            background: #94a3b8;
+        }
+
+        .upload-result-detail {
+            margin-top: 4px;
+            padding-left: 16px;
+            font-size: 12px;
+            line-height: 1.5;
             color: #64748b;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+            text-align: justify;
+            text-justify: inter-ideograph;
+            display: none;
+        }
+
+        .upload-result.success {
+            background: #f0fdf4;
+            border-color: #bbf7d0;
+        }
+
+        .upload-result.success .upload-result-top {
+            color: #15803d;
+        }
+
+        .upload-result.success .upload-result-dot {
+            background: #16a34a;
+        }
+
+        .upload-result.disconnected,
+        .upload-result.error {
+            background: #fef2f2;
+            border-color: #fecaca;
+        }
+
+        .upload-result.disconnected .upload-result-top,
+        .upload-result.error .upload-result-top {
+            color: #b91c1c;
+        }
+
+        .upload-result.disconnected .upload-result-dot,
+        .upload-result.error .upload-result-dot {
+            background: #dc2626;
         }
 
         .file-item {
@@ -1680,7 +1734,13 @@ MOBILE_HTML = r"""
             <div class="progress-inner" id="progressInner"></div>
         </div>
 
-        <div class="status" id="uploadStatus"></div>
+        <div class="upload-result" id="uploadResult">
+            <div class="upload-result-top">
+                <span class="upload-result-dot"></span>
+                <span id="uploadResultTitle"></span>
+            </div>
+            <div class="upload-result-detail" id="uploadResultDetail"></div>
+        </div>
 
         <div class="tip">支持多选文件，上传后存入电脑接收目录。</div>
 
@@ -1707,7 +1767,9 @@ const fileInput = document.getElementById("fileInput");
 const uploadButton = document.getElementById("uploadButton");
 const progress = document.getElementById("progress");
 const progressInner = document.getElementById("progressInner");
-const uploadStatus = document.getElementById("uploadStatus");
+const uploadResult = document.getElementById("uploadResult");
+const uploadResultTitle = document.getElementById("uploadResultTitle");
+const uploadResultDetail = document.getElementById("uploadResultDetail");
 const receivedList = document.getElementById("receivedList");
 
 const connectionBadge = document.getElementById("connectionBadge");
@@ -1898,13 +1960,35 @@ function syncUploadButtonState() {
 }
 
 
+function renderUploadBanner(title, detail = "", mode = "normal") {
+    uploadResult.className = "upload-result" + (mode ? " " + mode : "");
+    uploadResultTitle.textContent = title;
+    if (detail) {
+        uploadResultDetail.textContent = detail;
+        uploadResultDetail.style.display = "block";
+    } else {
+        uploadResultDetail.textContent = "";
+        uploadResultDetail.style.display = "none";
+    }
+    uploadResult.style.display = title ? "block" : "none";
+}
+
+
 function setUploadStatusText(text, isStopped = false, isSuccess = false) {
     if (!isStopped && isSuccess && text) {
         lastUploadSuccessText = text;
+        renderUploadBanner("上传成功", text, "success");
+        return;
     }
-    uploadStatus.textContent = text;
-    uploadStatus.classList.toggle("stopped", Boolean(isStopped));
-    uploadStatus.style.display = text ? "block" : "none";
+    if (isStopped) {
+        renderUploadBanner("已断开", text || "", "disconnected");
+        return;
+    }
+    if (text) {
+        renderUploadBanner("正在处理", text, "normal");
+    } else {
+        renderUploadBanner("", "", "normal");
+    }
 }
 
 
@@ -1913,11 +1997,13 @@ function applyStoppedUploadUI() {
         progress.classList.add("stopped");
     }
     if (isUploading) {
-        setUploadStatusText("服务已断开 · 上传已中断", true, false);
+        renderUploadBanner("已断开", "当前文件上传已中断", "disconnected");
     } else if (lastUploadSuccessText) {
-        setUploadStatusText("已断开（上次传输已完成：" + lastUploadSuccessText + "）", true, false);
-    } else if (uploadStatus.style.display === "block" && uploadStatus.textContent) {
-        setUploadStatusText("已断开 · " + uploadStatus.textContent, true, false);
+        renderUploadBanner("已断开", "上次已完成：" + lastUploadSuccessText, "disconnected");
+    } else if (uploadResult.style.display === "block" && uploadResultDetail.textContent) {
+        renderUploadBanner("已断开", uploadResultDetail.textContent, "disconnected");
+    } else {
+        renderUploadBanner("已断开", "", "disconnected");
     }
 }
 
@@ -2704,7 +2790,7 @@ function handleServerMessage(message) {
 
 fileInput.addEventListener("change", async function() {
     if (serverStopped) {
-        setUploadStatusText("电脑端已断开，请刷新页面或重新连接", true, false);
+        renderUploadBanner("已断开", "请刷新页面或重新连接", "disconnected");
         fileInput.value = "";
         return;
     }
@@ -2732,7 +2818,7 @@ fileInput.addEventListener("change", async function() {
         progress.style.display = "block";
         progressInner.style.width = "0%";
         setUploadStatusText(
-            "正在上传 (" + (i + 1) + "/" + files.length + ")：" + shortName,
+            "(" + (i + 1) + "/" + files.length + ") " + shortName,
             false,
             false
         );
@@ -2743,10 +2829,10 @@ fileInput.addEventListener("change", async function() {
         } catch (error) {
             failCount++;
             failedNames.push(shortName);
-            setUploadStatusText(
-                shortName + " 上传失败：" + error.message,
-                serverStopped,
-                false
+            renderUploadBanner(
+                serverStopped ? "已断开" : "上传失败",
+                shortName + "：" + error.message,
+                "disconnected"
             );
         }
     }
@@ -2757,11 +2843,15 @@ fileInput.addEventListener("change", async function() {
     if (serverStopped) {
         applyStoppedUploadUI();
     } else if (files.length > 1) {
-        let summary = "批量上传结束：成功 " + okCount + " 个，失败 " + failCount + " 个";
+        let summary = "成功 " + okCount + " 个，失败 " + failCount + " 个";
         if (failedNames.length > 0) {
-            summary += "（失败：" + failedNames.join("、") + "）";
+            summary += "（" + failedNames.join("、") + "）";
         }
-        setUploadStatusText(summary, false, failCount === 0);
+        if (failCount === 0) {
+            renderUploadBanner("上传成功", summary, "success");
+        } else {
+            renderUploadBanner("部分失败", summary, "disconnected");
+        }
     }
 
     fileInput.value = "";
@@ -2784,9 +2874,7 @@ function uploadFile(file) {
                 const percent = Math.floor(event.loaded * 100 / event.total);
                 progressInner.style.width = percent + "%";
                 setUploadStatusText(
-                    "正在上传：" + shortName +
-                    "  " + formatSize(event.loaded) +
-                    " / " + formatSize(event.total),
+                    shortName + "  " + formatSize(event.loaded) + " / " + formatSize(event.total),
                     false,
                     false
                 );
