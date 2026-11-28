@@ -1729,6 +1729,141 @@ let isUploading = false;
 let lastUploadSuccessText = "";
 
 const receiveTasks = new Map();
+const IDB_NAME = "lan_transfer_chunks_v1";
+const IDB_STORE = "chunks";
+let idbPromise = null;
+
+function openChunkDB() {
+    if (typeof indexedDB === "undefined") {
+        return Promise.resolve(null);
+    }
+    if (idbPromise) {
+        return idbPromise;
+    }
+    idbPromise = new Promise((resolve) => {
+        try {
+            const req = indexedDB.open(IDB_NAME, 1);
+            req.onupgradeneeded = function() {
+                const db = req.result;
+                if (!db.objectStoreNames.contains(IDB_STORE)) {
+                    db.createObjectStore(IDB_STORE, { keyPath: "key" });
+                }
+            };
+            req.onsuccess = function() {
+                resolve(req.result);
+            };
+            req.onerror = function() {
+                resolve(null);
+            };
+        } catch (_) {
+            resolve(null);
+        }
+    });
+    return idbPromise;
+}
+
+function makeChunkKey(downloadId) {
+    return String(TOKEN || "") + "::" + String(downloadId || "");
+}
+
+async function idbLoadTaskChunks(downloadId) {
+    const db = await openChunkDB();
+    if (!db || !downloadId) {
+        return { chunks: [], receivedBytes: 0, size: 0, saved: false };
+    }
+    return new Promise((resolve) => {
+        try {
+            const tx = db.transaction(IDB_STORE, "readonly");
+            const store = tx.objectStore(IDB_STORE);
+            const req = store.get(makeChunkKey(downloadId));
+            req.onsuccess = function() {
+                const val = req.result;
+                if (!val || !Array.isArray(val.chunks)) {
+                    resolve({ chunks: [], receivedBytes: 0, size: 0, saved: false });
+                    return;
+                }
+                const chunks = val.chunks.map((buf) => new Uint8Array(buf));
+                const totalBytes = chunks.reduce((acc, c) => acc + c.byteLength, 0);
+                resolve({
+                    chunks: chunks,
+                    receivedBytes: totalBytes,
+                    size: Number(val.size || 0),
+                    saved: Boolean(val.saved)
+                });
+            };
+            req.onerror = function() {
+                resolve({ chunks: [], receivedBytes: 0, size: 0, saved: false });
+            };
+        } catch (_) {
+            resolve({ chunks: [], receivedBytes: 0, size: 0, saved: false });
+        }
+    });
+}
+
+async function idbSaveTaskChunks(task) {
+    const db = await openChunkDB();
+    if (!db || !task || !task.downloadId) {
+        return;
+    }
+    const buffers = (task.chunks || []).map((c) => {
+        if (c instanceof ArrayBuffer) return c;
+        return c.buffer.slice(c.byteOffset, c.byteOffset + c.byteLength);
+    });
+    return new Promise((resolve) => {
+        try {
+            const tx = db.transaction(IDB_STORE, "readwrite");
+            const store = tx.objectStore(IDB_STORE);
+            store.put({
+                key: makeChunkKey(task.downloadId),
+                downloadId: task.downloadId,
+                name: task.name || "",
+                size: Number(task.size || 0),
+                saved: Boolean(task.saved),
+                chunks: buffers,
+                updatedAt: Date.now()
+            });
+            tx.oncomplete = function() { resolve(true); };
+            tx.onerror = function() { resolve(false); };
+        } catch (_) {
+            resolve(false);
+        }
+    });
+}
+
+async function idbDeleteTaskChunks(downloadId) {
+    const db = await openChunkDB();
+    if (!db || !downloadId) {
+        return;
+    }
+    return new Promise((resolve) => {
+        try {
+            const tx = db.transaction(IDB_STORE, "readwrite");
+            const store = tx.objectStore(IDB_STORE);
+            store.delete(makeChunkKey(downloadId));
+            tx.oncomplete = function() { resolve(true); };
+            tx.onerror = function() { resolve(false); };
+        } catch (_) {
+            resolve(false);
+        }
+    });
+}
+
+async function idbClearAllChunks() {
+    const db = await openChunkDB();
+    if (!db) {
+        return;
+    }
+    return new Promise((resolve) => {
+        try {
+            const tx = db.transaction(IDB_STORE, "readwrite");
+            tx.objectStore(IDB_STORE).clear();
+            tx.oncomplete = function() { resolve(true); };
+            tx.onerror = function() { resolve(false); };
+        } catch (_) {
+            resolve(false);
+        }
+    });
+}
 
 
 function formatMiddleEllipsis(text, maxLen = 28) {
@@ -2005,6 +2140,7 @@ function saveBlobToDevice(task) {
         return;
     }
     task.saved = true;
+    idbSaveTaskChunks(task);
     const blob = new Blob(task.chunks, { type: "application/octet-stream" });
     const objectUrl = URL.createObjectURL(blob);
 
@@ -2019,6 +2155,7 @@ function saveBlobToDevice(task) {
     setTimeout(function() {
         link.remove();
         URL.revokeObjectURL(objectUrl);
+        idbDeleteTaskChunks(task.downloadId);
     }, 3000);
 }
 
@@ -2081,6 +2218,7 @@ async function streamDownloadTask(task) {
                 task.size = startByte + contentLength;
             }
 
+            let lastPersistAt = performance.now();
             if (!resp.body || !resp.body.getReader) {
                 const buf = await resp.arrayBuffer();
                 const bytes = new Uint8Array(buf);
@@ -2088,6 +2226,7 @@ async function streamDownloadTask(task) {
                     task.chunks.push(bytes);
                     task.receivedBytes += bytes.byteLength;
                     updateReceiveProgress(task, task.receivedBytes, task.size || task.receivedBytes);
+                    await idbSaveTaskChunks(task);
                 }
             } else {
                 const reader = resp.body.getReader();
@@ -2098,17 +2237,25 @@ async function streamDownloadTask(task) {
                     if (document.hidden) {
                         task.pausedForBackground = true;
                         try { reader.cancel(); } catch (_) {}
+                        await idbSaveTaskChunks(task);
                         updateReceiveStatus(task, "interrupted", "切到后台暂停，切回后自动续传");
                         break;
                     }
                     const { done, value } = await reader.read();
                     if (done) {
+                        await idbSaveTaskChunks(task);
                         break;
                     }
                     if (value && value.byteLength > 0) {
-                        task.chunks.push(value);
-                        task.receivedBytes += value.byteLength;
+                        const copy = new Uint8Array(value);
+                        task.chunks.push(copy);
+                        task.receivedBytes += copy.byteLength;
                         updateReceiveProgress(task, task.receivedBytes, task.size || task.receivedBytes);
+                        const nowMs = performance.now();
+                        if (nowMs - lastPersistAt >= 350) {
+                            lastPersistAt = nowMs;
+                            idbSaveTaskChunks(task);
+                        }
                     }
                 }
             }
@@ -2134,6 +2281,9 @@ async function streamDownloadTask(task) {
             await new Promise(r => setTimeout(r, 250));
         }
     } catch (err) {
+        if (task.chunks && task.chunks.length > 0 && task.status !== "success") {
+            idbSaveTaskChunks(task);
+        }
         if (serverStopped) {
             updateReceiveStatus(task, "failed", "电脑端已停止服务");
         } else if (document.hidden) {
@@ -2190,6 +2340,17 @@ window.addEventListener("online", function() {
         reconnectDelay = 800;
         scheduleReconnect(true);
     }
+});
+
+window.addEventListener("pagehide", function() {
+    receiveTasks.forEach(function(task) {
+        if (task.abortController) {
+            try { task.abortController.abort(); } catch (_) {}
+        }
+        if (task.chunks && task.chunks.length > 0 && task.status !== "success") {
+            idbSaveTaskChunks(task);
+        }
+    });
 });
 
 
@@ -2301,6 +2462,29 @@ function createReceiveTask(message) {
         }
     });
 
+    task.restoredPromise = idbLoadTaskChunks(downloadId).then(function(restored) {
+        if (!restored || restored.receivedBytes <= 0) {
+            return task;
+        }
+        if (task.receivedBytes === 0 && (!task.chunks || task.chunks.length === 0)) {
+            task.chunks = restored.chunks;
+            task.receivedBytes = restored.receivedBytes;
+            task.current = Math.max(task.current || 0, restored.receivedBytes);
+            const total = task.size || restored.size || restored.receivedBytes;
+            if (total > 0) {
+                task.size = total;
+            }
+            updateReceiveProgress(task, task.receivedBytes, task.size);
+            if (restored.saved && task.size > 0 && task.receivedBytes >= task.size) {
+                task.saved = true;
+                updateReceiveStatus(task, "success", "下载完成");
+            } else {
+                updateReceiveStatus(task, "sending", "已恢复进度，正在续传...");
+            }
+        }
+        return task;
+    });
+
     receiveTasks.set(downloadId, task);
     return task;
 }
@@ -2362,7 +2546,7 @@ function updateReceiveStatus(task, status, message) {
 }
 
 
-function startAutomaticDownload(message) {
+async function startAutomaticDownload(message) {
     if (IS_WECHAT) {
         return;
     }
@@ -2372,37 +2556,58 @@ function startAutomaticDownload(message) {
         return;
     }
 
+    if (task.restoredPromise) {
+        await task.restoredPromise;
+    }
+
     task.downloadUrl = message.download_url || task.downloadUrl;
     if (task.status === "success" || task.downloading) {
         return;
     }
 
-    updateReceiveStatus(task, "waiting");
+    if (!task.receivedBytes) {
+        updateReceiveStatus(task, "waiting");
+    }
     streamDownloadTask(task);
 }
 
 
-function handleTaskSnapshot(message) {
+async function handleTaskSnapshot(message) {
     const task = createReceiveTask(message);
     if (!task) {
         return;
     }
 
+    if (task.restoredPromise) {
+        await task.restoredPromise;
+    }
+
     task.downloadUrl = message.download_url || task.downloadUrl;
-    if (message.total || message.size) {
-        task.size = Number(message.total || message.size || 0);
+    const total = Number(message.total || message.size || task.size || 0);
+    if (total > 0) {
+        task.size = total;
     }
 
     if (message.status === "success") {
-        const total = Number(message.total || message.size || task.size || 0);
-        updateReceiveProgress(task, total, total);
+        if (task.receivedBytes > 0 && task.chunks && task.chunks.length > 0 && !task.saved) {
+            updateReceiveProgress(task, task.receivedBytes, task.size || task.receivedBytes);
+            saveBlobToDevice(task);
+        } else {
+            updateReceiveProgress(task, total, total);
+        }
         updateReceiveStatus(task, "success");
+        idbDeleteTaskChunks(task.downloadId);
         return;
     }
 
     if (message.status === "failed") {
         updateReceiveStatus(task, "failed", message.message || "传输失败");
+        idbDeleteTaskChunks(task.downloadId);
         return;
+    }
+
+    if (task.receivedBytes > 0) {
+        updateReceiveProgress(task, task.receivedBytes, task.size);
     }
 
     if (task.status !== "success" && !task.downloading && task.downloadUrl) {
@@ -2418,6 +2623,7 @@ function handleServerMessage(message) {
 
     if (message.type === "server_stopped") {
         serverStopped = true;
+        idbClearAllChunks();
         clearReconnectTimer();
         stopHeartbeat();
 
