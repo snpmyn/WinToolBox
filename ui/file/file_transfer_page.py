@@ -321,6 +321,7 @@ class FileTransferServer:
         class RequestHandler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
+            # noinspection PyShadowingBuiltins
             def log_message(self, format: str, *args: Any) -> None:
                 pass
 
@@ -878,7 +879,8 @@ class FileTransferServer:
             old_client = self.mobile_client
             self.mobile_client = client
 
-        if old_client and old_client is not client:
+        if old_client is not None and old_client is not client:
+            assert isinstance(old_client, WebSocketClient)
             old_client.close()
 
         self.signals.client_status_changed.emit(True)
@@ -2859,16 +2861,16 @@ class FileTransferPage(QWidget):
         if self.transfer_server and self.server_status:
             self.server_status.setText("访问地址已复制到剪贴板")
             self.server_status.setStyleSheet("color: #16a34a;")
-            QTimer.singleShot(
-                1800,
-                lambda: self._update_server_status_text()
+
+            def restore_status() -> None:
                 if (
                         self.transfer_server
                         and self.server_status
                         and self.server_status.text() == "访问地址已复制到剪贴板"
-                )
-                else None
-            )
+                ):
+                    self._update_server_status_text()
+
+            QTimer.singleShot(1800, restore_status)
 
     def add_shared_files(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
