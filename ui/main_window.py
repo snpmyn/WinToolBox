@@ -1,18 +1,18 @@
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QPixmap, QPainter
+from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication,
-    QMainWindow,
-    QWidget,
+    QButtonGroup,
     QHBoxLayout,
-    QVBoxLayout,
+    QLabel,
+    QMainWindow,
     QPushButton,
     QStackedWidget,
-    QLabel,
-    QButtonGroup
+    QVBoxLayout,
+    QWidget,
 )
 
 from ui.daily.daily_page import DailyPage
@@ -70,7 +70,7 @@ class MainWindow(QMainWindow):
             ("system.svg", "系统"),
             ("development.svg", "开发"),
             ("files.svg", "文件"),
-            ("daily.svg", "日常")
+            ("daily.svg", "日常"),
         ]
 
         self.setup_ui()
@@ -164,10 +164,11 @@ class MainWindow(QMainWindow):
     def create_sidebar(self, main_layout):
 
         self.sidebar = QWidget()
+        self.sidebar.setObjectName("sidebar")
         self.sidebar.setFixedWidth(210)
 
         self.sidebar.setStyleSheet("""
-            QWidget {
+            QWidget#sidebar {
                 background-color: #202b3c;
             }
         """)
@@ -276,7 +277,7 @@ class MainWindow(QMainWindow):
             self.nav_button_widgets.append({
                 "button": button,
                 "icon": icon_label,
-                "text": text_label
+                "text": text_label,
             })
 
             button.setStyleSheet("""
@@ -362,20 +363,18 @@ class MainWindow(QMainWindow):
 
         self.nav_buttons[index].setChecked(True)
 
-    # 清空顶部布局中的项
+    # 仅清空顶部布局中的弹簧和布局项，不解除子控件父级归属
     def _clear_top_layout(self):
 
         while self.top_layout.count():
-            item = self.top_layout.takeAt(0)
-            widget = item.widget()
-
-            if widget is not None:
-                widget.setParent(None)
+            self.top_layout.takeAt(0)
 
     # 收起或展开导航栏
     def toggle_sidebar(self):
 
         self.sidebar_collapsed = not self.sidebar_collapsed
+
+        self._clear_top_layout()
 
         if self.sidebar_collapsed:
 
@@ -389,7 +388,6 @@ class MainWindow(QMainWindow):
             self.logo.hide()
             self.version_label.hide()
 
-            self._clear_top_layout()
             self.top_layout.addStretch()
             self.top_layout.addWidget(self.toggle_button)
             self.top_layout.addStretch()
@@ -423,7 +421,6 @@ class MainWindow(QMainWindow):
                 15, 20, 15, 20
             )
 
-            self._clear_top_layout()
             self.logo.show()
             self.top_layout.addWidget(self.logo)
             self.top_layout.addStretch()
