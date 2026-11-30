@@ -116,7 +116,7 @@ class ApkInstallPage(QWidget):
         self.mode_description = None
         self.mode_combo = None
 
-        self.settings = QSettings("QTone", "WinToolBox")
+        self.settings = QSettings("QTone", "WinKit")
 
         self.adb_path = (
                 shutil.which("adb")

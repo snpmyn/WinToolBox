@@ -49,7 +49,7 @@ class MainWindow(QMainWindow):
                 / "icons"
         )
 
-        self.setWindowTitle("WinToolBox")
+        self.setWindowTitle("WinKit")
 
         # 是否已经完成首次居中
         self._window_centered = False
@@ -182,7 +182,7 @@ class MainWindow(QMainWindow):
         self.top_layout.setContentsMargins(0, 0, 0, 0)
         self.top_layout.setSpacing(0)
 
-        self.logo = QLabel("WinToolBox")
+        self.logo = QLabel("WinKit")
         self.logo.setStyleSheet("""
             color: white;
             font-size: 21px;

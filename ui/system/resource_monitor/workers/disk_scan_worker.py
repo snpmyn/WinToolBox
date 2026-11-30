@@ -86,7 +86,7 @@ class DiskScanWorker(QThread):
 
     def create_database(self):
         fd, self.db_path = tempfile.mkstemp(
-            prefix="wintoolbox_scan_",
+            prefix="winkit_scan_",
             suffix=".db"
         )
         os.close(fd)
@@ -170,7 +170,9 @@ class DiskScanWorker(QThread):
         root_id = self.insert_directory(None, root_name, self.scan_path)
 
         # 栈元素: (current_path, current_id, parent_id, visited)
-        stack = [(self.scan_path, root_id, None, False)]
+        stack: list[tuple[str, int, int | None, bool]] = [
+            (self.scan_path, root_id, None, False)
+        ]
         interrupted = False
 
         while stack:

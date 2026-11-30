@@ -22,7 +22,7 @@ class HolidayManager:
                     Path.home()
                     / "AppData"
                     / "Local"
-                    / "WinToolBox"
+                    / "WinKit"
                     / "data"
             )
 

@@ -144,7 +144,7 @@ class HomePage(QWidget):
         layout.setSpacing(20)
 
         # 页面标题
-        title = QLabel("欢迎使用 WinToolBox")
+        title = QLabel("欢迎使用 WinKit")
         title.setStyleSheet("""
             font-size: 28px;
             font-weight: bold;
