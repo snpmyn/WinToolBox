@@ -28,7 +28,7 @@ from file.file_transfer.transfer_server import (
     get_local_ip,
     has_reachable_lan_ip,
 )
-from file.file_transfer.transfer_widgets import (
+from file.file_transfer.transfer_widget import (
     GRID_ROW_HEIGHT,
     RoundedProgressBar,
     SharedFileCard,
