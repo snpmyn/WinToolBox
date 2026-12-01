@@ -7,9 +7,9 @@ from PySide6.QtWidgets import (
     QStackedWidget
 )
 
-from ui.network.diagnostics_page import DiagnosticsPage
-from ui.network.lan_scan_page import LanScanPage
-from ui.network.overview_page import OverviewPage
+from network.diagnostics.diagnostics_page import DiagnosticsPage
+from network.lan_scan.lan_scan_page import LanScanPage
+from network.overview.overview_page import OverviewPage
 
 
 class NetworkPage(QWidget):
