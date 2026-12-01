@@ -9,14 +9,14 @@ from PySide6.QtWidgets import (
     QFrame
 )
 
+from development.apk_install.apk_install_page import ApkInstallPage
+from development.base64_tool.base64_tool_page import Base64ToolPage
+from development.hash_tool.hash_tool_page import HashToolPage
+from development.json_tool.json_tool_page import JsonToolPage
+from development.regex_tool.regex_tool_page import RegexToolPage
+from development.url_tool.url_tool_page import UrlToolPage
+from development.xml_tool.xml_tool_page import XmlToolPage
 from ui.development.android_build.android_build_page import AndroidBuildPage
-from ui.development.base64_tool_page import Base64ToolPage
-from ui.development.hash_tool_page import HashToolPage
-from ui.development.json_tool_page import JsonToolPage
-from ui.development.regex_tool_page import RegexToolPage
-from ui.development.url_tool_page import UrlToolPage
-from ui.development.xml_tool_page import XmlToolPage
-from .apk_install_page import ApkInstallPage
 
 
 class DevelopmentPage(QWidget):
