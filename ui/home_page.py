@@ -1,22 +1,69 @@
+from functools import partial
+
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QWidget,
-    QVBoxLayout,
-    QLabel,
-    QGridLayout,
     QFrame,
-    QHBoxLayout
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QVBoxLayout,
+    QWidget,
 )
 
 from ui.components.status_dot import StatusDot
 
+CARD_STYLE_CLICKABLE = """
+    QFrame#toolCard {
+        background-color: #ffffff;
+        border: 1px solid #e5e8ef;
+        border-radius: 12px;
+    }
+    QFrame#toolCard[hovered="true"] {
+        background-color: #f8faff;
+        border: 1px solid #93b4ed;
+    }
+"""
+
+CARD_STYLE_DISABLED = """
+    QFrame#toolCard {
+        background-color: #fafbfd;
+        border: 1px solid #eceff5;
+        border-radius: 12px;
+    }
+"""
+
+HINT_STYLE_NORMAL = """
+    font-size: 11px;
+    font-weight: bold;
+    color: #7b9bc9;
+    background: transparent;
+    border: none;
+"""
+
+HINT_STYLE_HOVER = """
+    font-size: 11px;
+    font-weight: bold;
+    color: #3b6ec2;
+    background: transparent;
+    border: none;
+"""
+
+HINT_STYLE_DISABLED = """
+    font-size: 11px;
+    font-weight: bold;
+    color: #a4adbc;
+    background: transparent;
+    border: none;
+"""
+
 
 class ClickableCard(QFrame):
     clicked = Signal()
+    hover_changed = Signal(bool)
 
-    def __init__(self, clickable=True):
+    def __init__(self, clickable: bool = True):
         super().__init__()
-
         self.clickable = clickable
 
         if clickable:
@@ -25,33 +72,74 @@ class ClickableCard(QFrame):
     def mousePressEvent(self, event):
         if self.clickable and event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit()
-
         super().mousePressEvent(event)
 
+    def enterEvent(self, event):
+        if self.clickable:
+            self.setProperty("hovered", True)
+            self.style().unpolish(self)
+            self.style().polish(self)
+            self.hover_changed.emit(True)
+        super().enterEvent(event)
 
-def create_card(icon, name, desc, icon_bg, clickable=True):
+    def leaveEvent(self, event):
+        if self.clickable:
+            self.setProperty("hovered", False)
+            self.style().unpolish(self)
+            self.style().polish(self)
+            self.hover_changed.emit(False)
+        super().leaveEvent(event)
+
+
+class CopyableEmailLabel(QLabel):
+    def __init__(self, email: str, parent=None):
+        super().__init__(email, parent)
+        self._email = email
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("点击复制邮箱地址")
+        self._set_default_style()
+
+    def _set_default_style(self):
+        self.setStyleSheet("""
+            font-size: 13px;
+            color: #273f65;
+            background: transparent;
+            border: none;
+        """)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            clipboard = QGuiApplication.clipboard()
+            if clipboard is not None:
+                clipboard.setText(self._email)
+            self.setText(f"{self._email}  （已复制）")
+            self.setStyleSheet("""
+                font-size: 13px;
+                font-weight: bold;
+                color: #2e7d32;
+                background: transparent;
+                border: none;
+            """)
+        super().mousePressEvent(event)
+
+    def leaveEvent(self, event):
+        self.setText(self._email)
+        self._set_default_style()
+        super().leaveEvent(event)
+
+
+def create_card(
+        icon: str,
+        name: str,
+        desc: str,
+        icon_bg: str,
+        clickable: bool = True,
+) -> ClickableCard:
     card = ClickableCard(clickable)
-    card.setMinimumHeight(155)
+    card.setMinimumSize(200, 155)
     card.setObjectName("toolCard")
-
-    card.setStyleSheet("""
-        QFrame#toolCard {
-            background-color: white;
-            border: 1px solid #e5e8ef;
-            border-radius: 12px;
-        }
-
-        QFrame#toolCard:hover {
-            background-color: #f8faff;
-            border: 1px solid #93b4ed;
-        }
-    """ if clickable else """
-        QFrame#toolCard {
-            background-color: white;
-            border: 1px solid #e5e8ef;
-            border-radius: 12px;
-        }
-    """)
+    card.setProperty("hovered", False)
+    card.setStyleSheet(CARD_STYLE_CLICKABLE if clickable else CARD_STYLE_DISABLED)
 
     layout = QVBoxLayout(card)
     layout.setContentsMargins(20, 18, 20, 16)
@@ -65,7 +153,6 @@ def create_card(icon, name, desc, icon_bg, clickable=True):
     icon_label = QLabel(icon)
     icon_label.setFixedSize(44, 44)
     icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
     icon_label.setStyleSheet(f"""
         background-color: {icon_bg};
         border-radius: 10px;
@@ -73,13 +160,8 @@ def create_card(icon, name, desc, icon_bg, clickable=True):
         border: none;
     """)
 
-    # 工具名称
     title = QLabel(name)
-    title.setAlignment(
-        Qt.AlignmentFlag.AlignVCenter |
-        Qt.AlignmentFlag.AlignLeft
-    )
-
+    title.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
     title.setStyleSheet("""
         font-size: 17px;
         font-weight: bold;
@@ -96,6 +178,8 @@ def create_card(icon, name, desc, icon_bg, clickable=True):
 
     # 工具描述
     description = QLabel(desc)
+    description.setWordWrap(True)
+    description.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
     description.setStyleSheet("""
         font-size: 12px;
         color: #8992a2;
@@ -103,7 +187,7 @@ def create_card(icon, name, desc, icon_bg, clickable=True):
         border: none;
     """)
 
-    layout.addWidget(description)
+    layout.addWidget(description, stretch=1)
 
     # 底部提示
     footer_layout = QHBoxLayout()
@@ -112,18 +196,19 @@ def create_card(icon, name, desc, icon_bg, clickable=True):
 
     if clickable:
         hint = QLabel("点击进入")
-        hint.setStyleSheet("""
-            font-size: 11px;
-            font-weight: bold;
-            color: #7b9bc9;
-            background: transparent;
-            border: none;
-        """)
-
+        hint.setStyleSheet(HINT_STYLE_NORMAL)
         dot = StatusDot()
 
+        def on_hover(hovered: bool):
+            hint.setStyleSheet(HINT_STYLE_HOVER if hovered else HINT_STYLE_NORMAL)
+
+        card.hover_changed.connect(on_hover)
         footer_layout.addWidget(hint)
         footer_layout.addWidget(dot)
+    else:
+        hint = QLabel("即将上线")
+        hint.setStyleSheet(HINT_STYLE_DISABLED)
+        footer_layout.addWidget(hint)
 
     layout.addLayout(footer_layout)
 
@@ -160,43 +245,26 @@ class HomePage(QWidget):
         layout.addWidget(title)
         layout.addWidget(subtitle)
 
-        # 工具卡片
+        # 工具卡片网格
         grid = QGridLayout()
         grid.setSpacing(18)
+        for col in range(3):
+            grid.setColumnStretch(col, 1)
 
         tools = [
-            ("🌐", "网络", "实用网络工具与网络辅助功能",
-             "#e8f2ff", 1),
-
-            ("🖥️", "系统", "系统信息查看与系统辅助工具",
-             "#e9f8ef", 2),
-
-            ("💻", "开发", "开发辅助工具与常用编码处理",
-             "#f1ebff", 3),
-
-            ("📁", "文件", "文件管理与常用文件处理工具",
-             "#fff3e5", 4),
-
-            ("🧩", "日常", "日常使用工具与便捷辅助功能",
-             "#ffeef0", 5),
+            ("🌐", "网络", "实用网络工具与网络辅助功能", "#e8f2ff", 1),
+            ("🖥️", "系统", "系统信息查看与系统辅助工具", "#e9f8ef", 2),
+            ("💻", "开发", "开发辅助工具与常用编码处理", "#f1ebff", 3),
+            ("📁", "文件", "文件管理与常用文件处理工具", "#fff3e5", 4),
+            ("🧩", "日常", "日常使用工具与便捷辅助功能", "#ffeef0", 5),
         ]
 
         for index, (icon, name, desc, icon_bg, page_index) in enumerate(tools):
-
             clickable = page_index is not None
-
-            card = create_card(
-                icon,
-                name,
-                desc,
-                icon_bg,
-                clickable
-            )
+            card = create_card(icon, name, desc, icon_bg, clickable)
 
             if clickable:
-                card.clicked.connect(
-                    lambda i=page_index: self.page_requested.emit(i)
-                )
+                card.clicked.connect(partial(self.page_requested.emit, page_index))
 
             grid.addWidget(card, index // 3, index % 3)
 
@@ -207,7 +275,6 @@ class HomePage(QWidget):
         author_card = QFrame()
         author_card.setMinimumHeight(100)
         author_card.setObjectName("authorCard")
-
         author_card.setStyleSheet("""
             QFrame#authorCard {
                 background-color: #f0f5ff;
@@ -220,7 +287,6 @@ class HomePage(QWidget):
         author_layout.setContentsMargins(22, 16, 22, 16)
         author_layout.setSpacing(18)
 
-        # 作者图标
         author_icon = QLabel("👨‍💻")
         author_icon.setStyleSheet("""
             font-size: 32px;
@@ -228,7 +294,6 @@ class HomePage(QWidget):
             border: none;
         """)
 
-        # 作者信息
         info_layout = QVBoxLayout()
         info_layout.setSpacing(7)
 
@@ -249,13 +314,7 @@ class HomePage(QWidget):
             border: none;
         """)
 
-        author_email = QLabel("snpmyn@126.com")
-        author_email.setStyleSheet("""
-            font-size: 13px;
-            color: #273f65;
-            background: transparent;
-            border: none;
-        """)
+        author_email = CopyableEmailLabel("snpmyn@126.com")
 
         info_layout.addWidget(author_title)
         info_layout.addWidget(author_name)
