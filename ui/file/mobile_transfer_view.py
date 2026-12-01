@@ -113,7 +113,19 @@ MOBILE_HTML = r"""
             width: 0;
             background: #2563eb;
             border-radius: 999px;
-            transition: width .12s linear;
+            transition: width .12s linear, background-color .15s ease;
+        }
+
+        .progress.uploading .progress-inner {
+            background: #2563eb;
+        }
+
+        .progress.success .progress-inner {
+            background: #16a34a;
+        }
+
+        .progress.error .progress-inner {
+            background: #dc2626;
         }
 
         .progress.stopped .progress-inner {
@@ -126,6 +138,7 @@ MOBILE_HTML = r"""
             border-radius: 10px;
             border: 1px solid #e2e8f0;
             background: #f8fafc;
+            overflow: hidden;
             display: none;
         }
 
@@ -136,6 +149,7 @@ MOBILE_HTML = r"""
             font-size: 13px;
             font-weight: 600;
             color: #334155;
+            min-width: 0;
         }
 
         .upload-result-dot {
@@ -149,14 +163,33 @@ MOBILE_HTML = r"""
         .upload-result-detail {
             margin-top: 4px;
             padding-left: 16px;
-            padding-right: 16px;
+            padding-right: 4px;
             font-size: 12px;
             line-height: 1.5;
             color: #64748b;
+            width: 100%;
             white-space: nowrap;
             overflow: hidden;
+            text-overflow: ellipsis;
             text-align: left;
             display: none;
+        }
+
+        .upload-result.uploading {
+            background: #eff6ff;
+            border-color: #bfdbfe;
+        }
+
+        .upload-result.uploading .upload-result-top {
+            color: #1d4ed8;
+        }
+
+        .upload-result.uploading .upload-result-dot {
+            background: #2563eb;
+        }
+
+        .upload-result.uploading .upload-result-detail {
+            color: #3b82f6;
         }
 
         .upload-result.success {
@@ -238,8 +271,9 @@ MOBILE_HTML = r"""
             font-weight: 600;
             line-height: 1.25;
             color: #0f172a;
-            overflow-wrap: anywhere;
-            word-break: break-word;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         .file-size {
@@ -333,8 +367,9 @@ MOBILE_HTML = r"""
             color: #475569;
             font-size: 12px;
             line-height: 1.5;
-            overflow-wrap: anywhere;
-            word-break: break-word;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         .receive-progress {
@@ -511,13 +546,23 @@ let reconnectDelay = 800;
 let socketGeneration = 0;
 let serverStopped = false;
 let isUploading = false;
-let lastUploadSuccessRawName = "";
+let lastUploadRawName = "";
+let lastUploadOutcome = "";
+let activeResultMode = "";
+let activeResultTitle = "";
 let resizeTimer = null;
 
 const receiveTasks = new Map();
 const IDB_NAME = "lan_transfer_chunks_v1";
 const IDB_STORE = "chunks";
 let idbPromise = null;
+
+function setUploadProgressState(state = "uploading") {
+    progress.classList.remove("uploading", "success", "error", "stopped");
+    if (state) {
+        progress.classList.add(state);
+    }
+}
 
 function openChunkDB() {
     if (typeof indexedDB === "undefined") {
@@ -652,98 +697,139 @@ async function idbClearAllChunks() {
 }
 
 
-function getAdaptiveWeightLimit(availPx = 0) {
-    const measured = availPx > 0 ? availPx : Math.max(140, (window.innerWidth || 390) - 92);
-    return Math.max(20, Math.floor((measured - 6) / 6.2));
-}
+function normalizeUploadFileName(file) {
+    const rawName = String((file && file.name) || "").trim();
+    const mime = String((file && file.type) || "").toLowerCase();
+    const dotIdx = rawName.lastIndexOf(".");
+    const base = dotIdx > 0 ? rawName.slice(0, dotIdx) : (rawName || ("img_" + Date.now()));
+    const ext = dotIdx > 0 ? rawName.slice(dotIdx).toLowerCase() : "";
 
-function getWeightedLength(str) {
-    let len = 0;
-    for (const ch of String(str || "")) {
-        len += ch.charCodeAt(0) > 255 ? 2 : 1;
+    const mimeToExt = {
+        "image/jpeg": ".jpg",
+        "image/jpg": ".jpg",
+        "image/pjpeg": ".jpg",
+        "image/png": ".png",
+        "image/webp": ".webp",
+        "image/gif": ".gif",
+        "image/heic": ".heic",
+        "image/heif": ".heif",
+        "image/bmp": ".bmp"
+    };
+
+    const brokenImageExts = [".jp_", ".jpe", ".jpe_", ".jpeg_", ".pn_", ".png_", ".web_", ".webp_"];
+    const validImageExts = [".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif", ".bmp"];
+
+    if (brokenImageExts.includes(ext)) {
+        return base + (mimeToExt[mime] || ".jpg");
     }
-    return len;
-}
 
-function truncateWeightedEnd(str, maxWeight) {
-    let out = "";
-    let used = 0;
-    for (const ch of str) {
-        const w = ch.charCodeAt(0) > 255 ? 2 : 1;
-        if (used + w > maxWeight) break;
-        out += ch;
-        used += w;
+    if (!ext && mime.startsWith("image/")) {
+        return base + (mimeToExt[mime] || ".jpg");
     }
-    return out;
+
+    if (ext && mime.startsWith("image/") && !validImageExts.includes(ext)) {
+        return base + (mimeToExt[mime] || ".jpg");
+    }
+
+    return rawName || ("file_" + Date.now());
 }
 
-function truncateWeightedStart(str, maxWeight) {
+
+function measureTextWidthPx(str, fontSizePx = 12) {
+    const text = String(str || "");
+    if (!text) return 0;
+    let w = 0;
+    for (const ch of text) {
+        w += ch.charCodeAt(0) > 255 ? fontSizePx * 1.0 : fontSizePx * 0.56;
+    }
+    return w;
+}
+
+function getAvailWidthPx(el, fallbackOffset = 92) {
+    if (el) {
+        const rect = el.getBoundingClientRect();
+        if (rect && rect.width > 20) {
+            return Math.max(60, rect.width - 6);
+        }
+    }
+    const containerWidth = uploadResult.clientWidth || Math.min(600, window.innerWidth || 390) - 32;
+    return Math.max(80, containerWidth - fallbackOffset);
+}
+
+function truncateCharsToWidth(str, maxPx, fromEnd = false, fontSizePx = 12) {
+    const chars = Array.from(String(str || ""));
+    if (maxPx <= 0 || chars.length === 0) return "";
     let out = "";
-    let used = 0;
-    const chars = Array.from(str);
+    if (!fromEnd) {
+        for (const ch of chars) {
+            const next = out + ch;
+            if (measureTextWidthPx(next, fontSizePx) > maxPx) break;
+            out = next;
+        }
+        return out;
+    }
     for (let i = chars.length - 1; i >= 0; i--) {
-        const ch = chars[i];
-        const w = ch.charCodeAt(0) > 255 ? 2 : 1;
-        if (used + w > maxWeight) break;
-        out = ch + out;
-        used += w;
+        const next = chars[i] + out;
+        if (measureTextWidthPx(next, fontSizePx) > maxPx) break;
+        out = next;
     }
     return out;
 }
 
-function formatMiddleEllipsis(text, _baseMax = 28, availPx = 0, suffixWeight = 0) {
+function formatMiddleEllipsis(text, availPx = 220, suffix = "", fontSizePx = 12) {
     const str = String(text || "");
-    const maxWeight = Math.max(14, getAdaptiveWeightLimit(availPx) - suffixWeight);
-    if (getWeightedLength(str) <= maxWeight) {
-        return str;
+    const suffixText = String(suffix || "");
+    const suffixPx = measureTextWidthPx(suffixText, fontSizePx);
+    const targetPx = Math.max(48, Number(availPx || 220) - suffixPx);
+
+    if (measureTextWidthPx(str, fontSizePx) <= targetPx) {
+        return str + suffixText;
     }
 
+    const ellipsis = "…";
+    const ellipsisPx = measureTextWidthPx(ellipsis, fontSizePx);
     const dotIdx = str.lastIndexOf(".");
     const hasExt = dotIdx > 0 && dotIdx < str.length - 1 && (str.length - dotIdx) <= 8;
     const ext = hasExt ? str.slice(dotIdx) : "";
     const base = hasExt ? str.slice(0, dotIdx) : str;
+    const extPx = measureTextWidthPx(ext, fontSizePx);
 
-    const extWeight = getWeightedLength(ext);
-    const ellipsisWeight = 2;
-    const availWeight = Math.max(8, maxWeight - extWeight - ellipsisWeight);
-    const headWeight = Math.ceil(availWeight * 0.56);
-    const tailWeight = Math.max(3, availWeight - headWeight);
+    const innerPx = Math.max(24, targetPx - ellipsisPx - extPx);
+    const headPx = Math.ceil(innerPx * 0.56);
+    const tailPx = Math.max(12, innerPx - headPx);
 
-    const head = truncateWeightedEnd(base, headWeight);
-    const tail = truncateWeightedStart(base, tailWeight);
-    if (getWeightedLength(head) + getWeightedLength(tail) >= getWeightedLength(base)) {
-        return str;
+    const head = truncateCharsToWidth(base, headPx, false, fontSizePx);
+    const tail = truncateCharsToWidth(base, tailPx, true, fontSizePx);
+
+    if (measureTextWidthPx(head + tail, fontSizePx) >= measureTextWidthPx(base, fontSizePx)) {
+        return truncateCharsToWidth(str, Math.max(18, targetPx - ellipsisPx), false, fontSizePx) + ellipsis + suffixText;
     }
-    return head + "…" + tail + ext;
+    return head + ellipsis + tail + ext + suffixText;
 }
 
-function getUploadDetailAvailPx() {
-    const cardWidth = uploadResult.clientWidth || Math.min(600, window.innerWidth || 390) - 32;
-    return Math.max(120, cardWidth - 56);
+function formatOutcomeDetail(rawName, outcome, availPx) {
+    if (!rawName) return "";
+    const suffix = outcome ? (" " + outcome) : "";
+    return formatMiddleEllipsis(rawName, availPx, suffix, 12);
 }
 
-function refreshAdaptiveLabelsOnResize() {
+function refreshAdaptiveLabels() {
     receiveTasks.forEach(function(task) {
         if (task && task.nameElement && task.name) {
-            const avail = task.nameElement.clientWidth || 0;
-            task.nameElement.textContent = formatMiddleEllipsis(task.name, 28, avail);
+            const avail = getAvailWidthPx(task.nameElement, 92);
+            task.nameElement.textContent = formatMiddleEllipsis(task.name, avail, "", 14);
         }
     });
 
-    if (uploadResult.style.display === "block" && uploadResultTitle.textContent === "上传成功" && lastUploadSuccessRawName) {
-        renderUploadBanner(
-            "上传成功",
-            formatMiddleEllipsis(lastUploadSuccessRawName, 26, getUploadDetailAvailPx()),
-            "success"
-        );
-    } else if (serverStopped && uploadResult.style.display === "block" && !isUploading && lastUploadSuccessRawName) {
-        const suffix = " 上传成功";
-        const suffixW = getWeightedLength(suffix);
-        renderUploadBanner(
-            "已断开",
-            formatMiddleEllipsis(lastUploadSuccessRawName, 26, getUploadDetailAvailPx(), suffixW) + suffix,
-            "disconnected"
-        );
+    if (uploadResult.style.display === "block" && lastUploadRawName && lastUploadOutcome) {
+        if (activeResultTitle === "上传成功" || activeResultTitle === "上传失败" || activeResultTitle === "已断开") {
+            const avail = getAvailWidthPx(uploadResultDetail, 36);
+            renderUploadBanner(
+                activeResultTitle,
+                formatOutcomeDetail(lastUploadRawName, lastUploadOutcome, avail),
+                activeResultMode || "normal"
+            );
+        }
     }
 }
 
@@ -751,8 +837,15 @@ window.addEventListener("resize", function() {
     if (resizeTimer) {
         clearTimeout(resizeTimer);
     }
-    resizeTimer = setTimeout(refreshAdaptiveLabelsOnResize, 100);
+    resizeTimer = setTimeout(refreshAdaptiveLabels, 80);
 });
+
+if (typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver(function() {
+        refreshAdaptiveLabels();
+    });
+    ro.observe(uploadResult);
+}
 
 
 function syncUploadButtonState() {
@@ -769,6 +862,8 @@ function syncUploadButtonState() {
 
 
 function renderUploadBanner(title, detail = "", mode = "normal") {
+    activeResultTitle = title || "";
+    activeResultMode = mode || "normal";
     uploadResult.className = "upload-result" + (mode ? " " + mode : "");
     uploadResultTitle.textContent = title;
     if (detail) {
@@ -782,16 +877,17 @@ function renderUploadBanner(title, detail = "", mode = "normal") {
 }
 
 
-function setUploadStatusText(text, isStopped = false, isSuccess = false, rawName = "") {
+function setUploadStatusText(text, isStopped = false, isSuccess = false, rawName = "", isUploadingState = false) {
     if (!isStopped && isSuccess && text) {
-        if (rawName) {
-            lastUploadSuccessRawName = rawName;
-        }
         renderUploadBanner("上传成功", text, "success");
         return;
     }
     if (isStopped) {
         renderUploadBanner("已断开", text || "", "disconnected");
+        return;
+    }
+    if (isUploadingState) {
+        renderUploadBanner("正在传送", text || "", "uploading");
         return;
     }
     if (text) {
@@ -804,16 +900,13 @@ function setUploadStatusText(text, isStopped = false, isSuccess = false, rawName
 
 function applyStoppedUploadUI() {
     if (progress.style.display !== "none" && progress.style.display !== "") {
-        progress.classList.add("stopped");
+        setUploadProgressState("stopped");
     }
-    if (isUploading) {
-        renderUploadBanner("已断开", "当前文件上传已中断", "disconnected");
-    } else if (lastUploadSuccessRawName) {
-        const suffix = " 上传成功";
-        const suffixW = getWeightedLength(suffix);
+    if (lastUploadRawName && lastUploadOutcome) {
+        const avail = getAvailWidthPx(uploadResultDetail, 36);
         renderUploadBanner(
             "已断开",
-            formatMiddleEllipsis(lastUploadSuccessRawName, 26, getUploadDetailAvailPx(), suffixW) + suffix,
+            formatOutcomeDetail(lastUploadRawName, lastUploadOutcome, avail),
             "disconnected"
         );
     } else if (uploadResult.style.display === "block" && uploadResultDetail.textContent) {
@@ -1291,7 +1384,7 @@ function createReceiveTask(message) {
     const name = document.createElement("div");
     name.className = "file-name";
     name.title = rawName;
-    name.textContent = formatMiddleEllipsis(rawName, 28);
+    name.textContent = rawName;
 
     const size = document.createElement("div");
     size.className = "file-size";
@@ -1357,6 +1450,8 @@ function createReceiveTask(message) {
         sizeElement: receivedSize,
         manualLinkElement: manualBtn
     };
+
+    name.textContent = formatMiddleEllipsis(rawName, getAvailWidthPx(name, 92), "", 14);
 
     manualBtn.addEventListener("click", function() {
         if (!serverStopped && !IS_WECHAT && task.downloadUrl && !task.downloading) {
@@ -1607,7 +1702,8 @@ function handleServerMessage(message) {
 
 fileInput.addEventListener("change", async function() {
     if (serverStopped) {
-        renderUploadBanner("已断开", "请刷新页面或重新连接", "disconnected");
+        setUploadProgressState("stopped");
+        applyStoppedUploadUI();
         fileInput.value = "";
         return;
     }
@@ -1622,7 +1718,6 @@ fileInput.addEventListener("change", async function() {
 
     let okCount = 0;
     let failCount = 0;
-    const failedNames = [];
 
     for (let i = 0; i < files.length; i++) {
         if (serverStopped) {
@@ -1630,25 +1725,34 @@ fileInput.addEventListener("change", async function() {
         }
 
         const file = files[i];
-        const shortName = formatMiddleEllipsis(file.name, 26, getUploadDetailAvailPx());
-        progress.classList.remove("stopped");
+        const uploadName = normalizeUploadFileName(file);
+        setUploadProgressState("uploading");
         progress.style.display = "block";
         progressInner.style.width = "0%";
+        const avail = getAvailWidthPx(uploadResultDetail, 36);
+        const nameForProgress = formatMiddleEllipsis(uploadName, avail, "", 12);
         setUploadStatusText(
-            "(" + (i + 1) + "/" + files.length + ") " + shortName,
+            nameForProgress + " (" + (i + 1) + "/" + files.length + ")",
             false,
-            false
+            false,
+            "",
+            true
         );
 
         try {
-            await uploadFile(file);
+            await uploadFile(file, uploadName);
             okCount++;
         } catch (error) {
             failCount++;
-            failedNames.push(shortName);
+            lastUploadRawName = uploadName;
+            lastUploadOutcome = "已失败";
+            if (!serverStopped) {
+                setUploadProgressState("error");
+            }
+            const curAvail = getAvailWidthPx(uploadResultDetail, 36);
             renderUploadBanner(
                 serverStopped ? "已断开" : "上传失败",
-                shortName + "：" + error.message,
+                formatOutcomeDetail(lastUploadRawName, lastUploadOutcome, curAvail),
                 "disconnected"
             );
         }
@@ -1660,13 +1764,13 @@ fileInput.addEventListener("change", async function() {
     if (serverStopped) {
         applyStoppedUploadUI();
     } else if (files.length > 1) {
-        let summary = "成功 " + okCount + " 个，失败 " + failCount + " 个";
-        if (failedNames.length > 0) {
-            summary += "（" + failedNames.join("、") + "）";
-        }
+        const summary = "成功 " + okCount + " 个，失败 " + failCount + " 个";
         if (failCount === 0) {
+            setUploadProgressState("success");
+            progressInner.style.width = "100%";
             renderUploadBanner("上传成功", summary, "success");
         } else {
+            setUploadProgressState("error");
             renderUploadBanner("部分失败", summary, "disconnected");
         }
     }
@@ -1675,25 +1779,26 @@ fileInput.addEventListener("change", async function() {
 });
 
 
-function uploadFile(file) {
+function uploadFile(file, uploadName) {
     return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         const url =
             "/upload?token=" + encodeURIComponent(TOKEN) +
-            "&filename=" + encodeURIComponent(file.name);
-
-        const shortName = formatMiddleEllipsis(file.name, 26, getUploadDetailAvailPx());
+            "&filename=" + encodeURIComponent(uploadName);
 
         xhr.open("POST", url, true);
 
         xhr.upload.onprogress = function(event) {
             if (event.lengthComputable) {
                 const percent = Math.floor(event.loaded * 100 / event.total);
+                setUploadProgressState("uploading");
                 progressInner.style.width = percent + "%";
                 setUploadStatusText(
-                    shortName + "  " + formatSize(event.loaded) + " / " + formatSize(event.total),
+                    percent + "% · " + formatSize(event.loaded) + " / " + formatSize(event.total),
                     false,
-                    false
+                    false,
+                    "",
+                    true
                 );
             }
         };
@@ -1708,9 +1813,16 @@ function uploadFile(file) {
             }
 
             if (xhr.status >= 200 && xhr.status < 300 && result.success) {
+                setUploadProgressState("success");
                 progressInner.style.width = "100%";
-                lastUploadSuccessRawName = file.name;
-                renderUploadBanner("上传成功", shortName, "success");
+                lastUploadRawName = uploadName;
+                lastUploadOutcome = "已成功";
+                const avail = getAvailWidthPx(uploadResultDetail, 36);
+                renderUploadBanner(
+                    "上传成功",
+                    formatOutcomeDetail(lastUploadRawName, lastUploadOutcome, avail),
+                    "success"
+                );
                 resolve();
             } else {
                 reject(new Error(result.message || "上传失败"));
