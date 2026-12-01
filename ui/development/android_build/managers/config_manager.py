@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 class ConfigManager:
-    """负责配置 JSON 的读取、校验、原子写入和备份。"""
+    """负责配置 JSON 的读取、校验、原子写入和备份"""
 
     @staticmethod
     def read_json_file(path: Path):
