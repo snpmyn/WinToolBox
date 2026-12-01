@@ -28,8 +28,8 @@ from PySide6.QtWidgets import (
     QDialog
 )
 
+from daily.holiday.manager.holiday_manager import HolidayManager
 from ui.components.centered_arrow import CenteredArrow
-from ui.daily.holiday.holiday_manager import HolidayManager
 
 
 # ============================================================
