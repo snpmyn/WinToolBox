@@ -1,6 +1,6 @@
 from functools import partial
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QFrame,
@@ -57,6 +57,21 @@ HINT_STYLE_DISABLED = """
     border: none;
 """
 
+EMAIL_STYLE_DEFAULT = """
+    font-size: 12px;
+    color: #4b658b;
+    background: transparent;
+    border: none;
+"""
+
+EMAIL_STYLE_COPIED = """
+    font-size: 12px;
+    font-weight: bold;
+    color: #2e7d32;
+    background: transparent;
+    border: none;
+"""
+
 
 class ClickableCard(QFrame):
     clicked = Signal()
@@ -97,35 +112,21 @@ class CopyableEmailLabel(QLabel):
         self._email = email
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip("点击复制邮箱地址")
-        self._set_default_style()
+        self._reset_display()
 
-    def _set_default_style(self):
-        self.setStyleSheet("""
-            font-size: 13px;
-            color: #273f65;
-            background: transparent;
-            border: none;
-        """)
+    def _reset_display(self):
+        self.setText(self._email)
+        self.setStyleSheet(EMAIL_STYLE_DEFAULT)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             clipboard = QGuiApplication.clipboard()
             if clipboard is not None:
                 clipboard.setText(self._email)
-            self.setText(f"{self._email}  （已复制）")
-            self.setStyleSheet("""
-                font-size: 13px;
-                font-weight: bold;
-                color: #2e7d32;
-                background: transparent;
-                border: none;
-            """)
+            self.setText(f"{self._email} · 已复制")
+            self.setStyleSheet(EMAIL_STYLE_COPIED)
+            QTimer.singleShot(1500, self._reset_display)
         super().mousePressEvent(event)
-
-    def leaveEvent(self, event):
-        self.setText(self._email)
-        self._set_default_style()
-        super().leaveEvent(event)
 
 
 def create_card(
@@ -273,7 +274,7 @@ class HomePage(QWidget):
 
         # 作者信息卡片
         author_card = QFrame()
-        author_card.setMinimumHeight(100)
+        author_card.setMinimumHeight(82)
         author_card.setObjectName("authorCard")
         author_card.setStyleSheet("""
             QFrame#authorCard {
@@ -284,40 +285,51 @@ class HomePage(QWidget):
         """)
 
         author_layout = QHBoxLayout(author_card)
-        author_layout.setContentsMargins(22, 16, 22, 16)
-        author_layout.setSpacing(18)
+        author_layout.setContentsMargins(20, 14, 20, 14)
+        author_layout.setSpacing(16)
+        author_layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
 
         author_icon = QLabel("👨‍💻")
         author_icon.setStyleSheet("""
-            font-size: 32px;
+            font-size: 30px;
             background: transparent;
             border: none;
         """)
 
         info_layout = QVBoxLayout()
-        info_layout.setSpacing(7)
+        info_layout.setSpacing(4)
+
+        name_row = QHBoxLayout()
+        name_row.setSpacing(8)
+        name_row.setAlignment(Qt.AlignmentFlag.AlignVCenter)
 
         author_title = QLabel("作者")
         author_title.setStyleSheet("""
-            font-size: 13px;
+            font-size: 11px;
             font-weight: bold;
             color: #6480ad;
-            background: transparent;
+            background: #e1ecff;
+            border-radius: 4px;
+            padding: 1px 6px;
             border: none;
         """)
 
         author_name = QLabel("郑少鹏")
         author_name.setStyleSheet("""
-            font-size: 13px;
+            font-size: 14px;
+            font-weight: bold;
             color: #273f65;
             background: transparent;
             border: none;
         """)
 
+        name_row.addWidget(author_title)
+        name_row.addWidget(author_name)
+        name_row.addStretch()
+
         author_email = CopyableEmailLabel("snpmyn@126.com")
 
-        info_layout.addWidget(author_title)
-        info_layout.addWidget(author_name)
+        info_layout.addLayout(name_row)
         info_layout.addWidget(author_email)
 
         author_layout.addWidget(author_icon)
