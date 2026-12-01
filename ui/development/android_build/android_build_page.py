@@ -12,11 +12,11 @@ from PySide6.QtWidgets import (
     QScrollArea, QDialog, QMessageBox,
 )
 
-from .dialogs import (
+from .dialog import (
     CommandPickerDialog, StyledMessageBox, ConfigItemDialog,
     AndroidBuildFlowDialog,
 )
-from .managers import ConfigManager, ProcessManager
+from .manager import ConfigManager, ProcessManager
 
 
 class AndroidBuildPage(QWidget):

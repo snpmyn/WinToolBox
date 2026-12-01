@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QDialog,
 )
 
-from ..constants import COMMANDS, CATEGORIES
+from development.android_build.value.constants import COMMANDS, CATEGORIES
 
 
 class CommandPickerDialog(QDialog):
