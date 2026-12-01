@@ -286,22 +286,30 @@ class HomePage(QWidget):
 
         author_layout = QHBoxLayout(author_card)
         author_layout.setContentsMargins(20, 14, 20, 14)
-        author_layout.setSpacing(16)
-        author_layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        author_layout.setSpacing(14)
 
-        author_icon = QLabel("👨‍💻")
+        author_icon = QLabel("🛠️")
+        author_icon.setFixedSize(42, 42)
+        author_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         author_icon.setStyleSheet("""
-            font-size: 30px;
-            background: transparent;
+            font-size: 21px;
+            background-color: #dce9ff;
+            border-radius: 10px;
             border: none;
         """)
 
-        info_layout = QVBoxLayout()
-        info_layout.setSpacing(4)
+        info_widget = QWidget()
+        info_widget.setFixedHeight(42)
+        info_widget.setStyleSheet("background: transparent; border: none;")
+
+        info_layout = QVBoxLayout(info_widget)
+        info_layout.setSpacing(0)
+        info_layout.setContentsMargins(0, 0, 0, 0)
 
         name_row = QHBoxLayout()
         name_row.setSpacing(8)
-        name_row.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        name_row.setContentsMargins(0, 0, 0, 0)
+        name_row.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
 
         author_title = QLabel("作者")
         author_title.setStyleSheet("""
@@ -325,15 +333,16 @@ class HomePage(QWidget):
 
         name_row.addWidget(author_title)
         name_row.addWidget(author_name)
-        name_row.addStretch()
 
         author_email = CopyableEmailLabel("snpmyn@126.com")
+        author_email.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom)
 
         info_layout.addLayout(name_row)
+        info_layout.addStretch()
         info_layout.addWidget(author_email)
 
-        author_layout.addWidget(author_icon)
-        author_layout.addLayout(info_layout)
+        author_layout.addWidget(author_icon, 0, Qt.AlignmentFlag.AlignVCenter)
+        author_layout.addWidget(info_widget, 0, Qt.AlignmentFlag.AlignVCenter)
         author_layout.addStretch()
 
         layout.addWidget(author_card)
