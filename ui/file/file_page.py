@@ -8,8 +8,8 @@ from PySide6.QtWidgets import (
 )
 
 from file.file_transfer.file_transfer_page import FileTransferPage
-from ui.file.image_compress_page import ImageCompressPage
-from ui.file.image_info_page import ImageInfoPage
+from file.image_compress.image_compress_page import ImageCompressPage
+from file.image_info.image_info_page import ImageInfoPage
 
 
 class FilePage(QWidget):
