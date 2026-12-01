@@ -6,7 +6,7 @@ import time
 
 from PySide6.QtCore import QThread, Signal
 
-from ..utils.resource_utils import normalize_path
+from ..kit.resource_kit import normalize_path
 
 TOP_LARGE_FILES_LIMIT = 100
 COMMIT_BATCH_SIZE = 10000

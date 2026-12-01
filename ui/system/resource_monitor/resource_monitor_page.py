@@ -13,8 +13,8 @@ from PySide6.QtWidgets import (
     QPushButton
 )
 
-from .dialogs.disk_scan_dialog import DiskScanDialog
-from .utils.resource_utils import format_bytes
+from .dialog.disk_scan_dialog import DiskScanDialog
+from .kit.resource_kit import format_bytes
 
 
 class RoundedProgressBar(QProgressBar):
