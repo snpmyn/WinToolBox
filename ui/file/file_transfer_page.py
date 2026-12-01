@@ -20,6 +20,7 @@ from PySide6.QtCore import Qt, QObject, Signal, QUrl, QRectF, QTimer
 from PySide6.QtGui import QPixmap, QDesktopServices, QPainter, QColor, QPainterPath
 from PySide6.QtWidgets import (
     QWidget,
+    QDialog,
     QVBoxLayout,
     QHBoxLayout,
     QGridLayout,
@@ -28,7 +29,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QFrame,
     QFileDialog,
-    QMessageBox,
     QProgressBar,
     QLineEdit,
     QSizePolicy,
@@ -1935,7 +1935,6 @@ async function idbClearAllChunks() {
 
 function getAdaptiveWeightLimit(availPx = 0) {
     const measured = availPx > 0 ? availPx : Math.max(140, (window.innerWidth || 390) - 92);
-    // 12px 字体下，全角中文约 12px（权重 2），半角字符约 6.2px（权重 1），留出安全余量防折行
     return Math.max(20, Math.floor((measured - 6) / 6.2));
 }
 
@@ -2001,7 +2000,6 @@ function formatMiddleEllipsis(text, _baseMax = 28, availPx = 0, suffixWeight = 0
 
 function getUploadDetailAvailPx() {
     const cardWidth = uploadResult.clientWidth || Math.min(600, window.innerWidth || 390) - 32;
-    // 左右各距卡片外侧 28px，内部左右各有 16px padding，实际内容宽为 cardWidth - 56
     return Math.max(120, cardWidth - 56);
 }
 
@@ -3184,6 +3182,115 @@ class SharedFileCard(QFrame):
         super().mousePressEvent(event)
 
 
+class TransferNoticeDialog(QDialog):
+    """简洁浅色提示弹窗"""
+
+    def __init__(self, kind: str, title: str, message: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setModal(True)
+        self.setFixedWidth(360)
+        self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
+
+        is_warning = kind == "warning"
+        badge_bg = "#fef3c7" if is_warning else "#eff6ff"
+        badge_fg = "#b45309" if is_warning else "#2563eb"
+        badge_border = "#fde68a" if is_warning else "#dbeafe"
+        badge_symbol = "!" if is_warning else "i"
+
+        self.setStyleSheet(f"""
+            QDialog {{
+                background-color: #ffffff;
+                color: #1e293b;
+                font-family: "Microsoft YaHei";
+            }}
+            QLabel#badge {{
+                background-color: {badge_bg};
+                color: {badge_fg};
+                border: 1px solid {badge_border};
+                border-radius: 15px;
+                font-size: 14px;
+                font-weight: 700;
+            }}
+            QLabel#dialogTitle {{
+                background-color: transparent;
+                color: #0f172a;
+                font-size: 14px;
+                font-weight: 600;
+            }}
+            QLabel#dialogMessage {{
+                background-color: transparent;
+                color: #475569;
+                font-size: 13px;
+                line-height: 1.5;
+            }}
+            QPushButton#okBtn {{
+                min-width: 78px;
+                padding: 7px 16px;
+                border-radius: 7px;
+                border: 1px solid #2563eb;
+                background-color: #2563eb;
+                color: #ffffff;
+                font-size: 13px;
+                font-weight: 500;
+            }}
+            QPushButton#okBtn:hover {{
+                background-color: #1d4ed8;
+                border-color: #1d4ed8;
+            }}
+            QPushButton#okBtn:pressed {{
+                background-color: #1e40af;
+                border-color: #1e40af;
+            }}
+        """)
+
+        edge_margin = 18
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(edge_margin, edge_margin, edge_margin, edge_margin)
+        root.setSpacing(16)
+
+        content_row = QHBoxLayout()
+        content_row.setContentsMargins(0, 0, 0, 0)
+        content_row.setSpacing(12)
+
+        badge = QLabel(badge_symbol)
+        badge.setObjectName("badge")
+        badge.setFixedSize(30, 30)
+        badge.setAlignment(Qt.AlignCenter)
+
+        text_col = QVBoxLayout()
+        text_col.setContentsMargins(0, 0, 0, 0)
+        text_col.setSpacing(4)
+
+        title_lbl = QLabel(title)
+        title_lbl.setObjectName("dialogTitle")
+
+        msg_lbl = QLabel(message)
+        msg_lbl.setObjectName("dialogMessage")
+        msg_lbl.setWordWrap(True)
+
+        text_col.addWidget(title_lbl)
+        text_col.addWidget(msg_lbl)
+
+        content_row.addWidget(badge, 0, Qt.AlignTop)
+        content_row.addLayout(text_col, 1)
+
+        btn_row = QHBoxLayout()
+        btn_row.setContentsMargins(0, 0, 0, 0)
+        btn_row.addStretch(1)
+
+        ok_btn = QPushButton("确定")
+        ok_btn.setObjectName("okBtn")
+        ok_btn.setDefault(True)
+        ok_btn.setAutoDefault(True)
+        ok_btn.clicked.connect(self.accept)
+        btn_row.addWidget(ok_btn)
+
+        root.addLayout(content_row)
+        root.addLayout(btn_row)
+
+
 class FileTransferPage(QWidget):
 
     def __init__(self):
@@ -3231,9 +3338,17 @@ class FileTransferPage(QWidget):
 
         self.setup_ui()
 
+    def _show_info(self, title: str, text: str) -> None:
+        dlg = TransferNoticeDialog("info", title, text, self)
+        dlg.exec()
+
+    def _show_warning(self, title: str, text: str) -> None:
+        dlg = TransferNoticeDialog("warning", title, text, self)
+        dlg.exec()
+
     def setup_ui(self) -> None:
         self.setStyleSheet("""
-            QWidget {
+            FileTransferPage {
                 background-color: transparent;
                 color: #1e293b;
                 font-family: "Microsoft YaHei";
@@ -3763,8 +3878,7 @@ class FileTransferPage(QWidget):
                 self.server_status.setText("服务启动失败")
                 self.server_status.setStyleSheet("color: #dc2626; font-weight: 500;")
             self._set_network_sub_hint(None)
-            QMessageBox.warning(
-                self,
+            self._show_warning(
                 "启动失败",
                 f"无法启动文件传输服务（端口 {TRANSFER_PORT} 可能被占用）：\n{e}"
             )
@@ -3870,7 +3984,7 @@ class FileTransferPage(QWidget):
             return
         address = self.address_input.text().strip()
         if not address:
-            QMessageBox.information(self, "提示", "请先启动传输服务")
+            self._show_info("提示", "请先启动传输服务")
             return
         QApplication.clipboard().setText(address)
         if self.transfer_server and self.server_status:
@@ -3933,11 +4047,11 @@ class FileTransferPage(QWidget):
                 not self.selected_file_id
                 or self.selected_file_id not in self.shared_files
         ):
-            QMessageBox.information(self, "提示", "请先选择要移除的文件")
+            self._show_info("提示", "请先选择要移除的文件")
             return
 
         if self.is_transferring:
-            QMessageBox.information(self, "提示", "文件正在传输中，暂不可移除文件")
+            self._show_info("提示", "文件正在传输中，暂不可移除文件")
             return
 
         file_id = self.selected_file_id
@@ -4026,16 +4140,16 @@ class FileTransferPage(QWidget):
 
     def start_transfer(self) -> None:
         if not self.transfer_server:
-            QMessageBox.information(self, "提示", "请先启动传输服务")
+            self._show_info("提示", "请先启动传输服务")
             return
 
         if not self.shared_files:
-            QMessageBox.information(self, "提示", "请先添加文件")
+            self._show_info("提示", "请先添加文件")
             return
 
         success, message = self.transfer_server.start_transfer()
         if not success:
-            QMessageBox.information(self, "无法开始传输", message)
+            self._show_info("无法开始传输", message)
             return
 
         self.is_transferring = True
@@ -4161,8 +4275,7 @@ class FileTransferPage(QWidget):
             directory.mkdir(parents=True, exist_ok=True)
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory.resolve())))
         except OSError as e:
-            QMessageBox.warning(
-                self,
+            self._show_warning(
                 "打开失败",
                 f"无法打开接收目录：\n{e}"
             )
