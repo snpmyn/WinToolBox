@@ -137,76 +137,171 @@ class AndroidBuildPage(QWidget):
         self.setStyleSheet("""
             QWidget {
                 background-color: transparent;
-                color: #334155;
-                font-family: "Microsoft YaHei";
+                color: #1e293b;
+                font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+                font-size: 12px;
             }
 
             QFrame#card {
-                background-color: white;
-                border: 1px solid #e8edf3;
+                background-color: #ffffff;
+                border: 1px solid #e2e8f0;
                 border-radius: 10px;
             }
 
             QLabel {
                 background: transparent;
                 border: none;
+                color: #334155;
+            }
+
+            QLabel#sectionTitle {
+                font-size: 13px;
+                font-weight: 600;
+                color: #0f172a;
+            }
+
+            QLabel#mutedHint {
+                font-size: 11px;
+                color: #94a3b8;
+                padding: 8px 4px;
+            }
+
+            QLabel#statusBadge[state="idle"] {
+                background-color: #f1f5f9;
+                color: #64748b;
+                border: 1px solid #e2e8f0;
+                border-radius: 10px;
+                padding: 2px 8px;
+                font-size: 11px;
+            }
+
+            QLabel#statusBadge[state="running"] {
+                background-color: #eff6ff;
+                color: #2563eb;
+                border: 1px solid #bfdbfe;
+                border-radius: 10px;
+                padding: 2px 8px;
+                font-size: 11px;
+            }
+
+            QLabel#statusBadge[state="success"] {
+                background-color: #f0fdf4;
+                color: #16a34a;
+                border: 1px solid #bbf7d0;
+                border-radius: 10px;
+                padding: 2px 8px;
+                font-size: 11px;
+            }
+
+            QLabel#statusBadge[state="error"] {
+                background-color: #fef2f2;
+                color: #dc2626;
+                border: 1px solid #fecaca;
+                border-radius: 10px;
+                padding: 2px 8px;
+                font-size: 11px;
             }
 
             QPushButton {
                 background-color: #ffffff;
-                border: 1px solid #dce3ec;
-                border-radius: 5px;
-                padding: 7px 12px;
-                color: #475569;
+                border: 1px solid #cbd5e1;
+                border-radius: 6px;
+                padding: 6px 12px;
+                color: #334155;
             }
 
             QPushButton:hover {
-                background-color: #eff6ff;
+                background-color: #f8fafc;
                 border-color: #93c5fd;
-                color: #2563eb;
+                color: #1d4ed8;
+            }
+
+            QPushButton:pressed {
+                background-color: #eff6ff;
             }
 
             QPushButton:disabled {
-                color: #a0aab8;
-                background-color: #f5f6f8;
-                border-color: #e5e7eb;
+                color: #94a3b8;
+                background-color: #f8fafc;
+                border-color: #e2e8f0;
             }
 
             QPushButton#primaryButton {
                 background-color: #2563eb;
-                color: white;
+                color: #ffffff;
                 border: 1px solid #2563eb;
+                font-weight: 500;
             }
 
             QPushButton#primaryButton:hover {
                 background-color: #1d4ed8;
+                border-color: #1d4ed8;
+                color: #ffffff;
+            }
+
+            QPushButton#primaryButton:pressed {
+                background-color: #1e40af;
+            }
+
+            QPushButton#taskButton {
+                text-align: left;
+                padding: 6px 10px;
+                font-weight: 500;
             }
 
             QPushButton#smallButton {
-                padding: 4px 9px;
+                padding: 4px 8px;
                 font-size: 11px;
+                border-radius: 5px;
+            }
+
+            QPushButton#dangerSmallButton {
+                padding: 4px 8px;
+                font-size: 11px;
+                border-radius: 5px;
+                color: #64748b;
+            }
+
+            QPushButton#dangerSmallButton:hover {
+                background-color: #fef2f2;
+                border-color: #fca5a5;
+                color: #dc2626;
             }
 
             QLineEdit {
-                background-color: white;
-                border: 1px solid #dce3ec;
-                border-radius: 5px;
-                padding: 7px 9px;
-                color: #334155;
+                background-color: #ffffff;
+                border: 1px solid #cbd5e1;
+                border-radius: 6px;
+                padding: 6px 10px;
+                color: #0f172a;
+                selection-background-color: #dbeafe;
+                selection-color: #1e3a8a;
+            }
+
+            QLineEdit:read-only {
+                background-color: #f8fafc;
+                color: #475569;
             }
 
             QLineEdit:focus {
-                border-color: #93c5fd;
+                border-color: #2563eb;
+            }
+
+            QLineEdit#commandInput {
+                font-family: "Cascadia Mono", Consolas, monospace;
+                font-size: 10pt;
             }
 
             QPlainTextEdit {
-                background-color: #ffffff;
+                background-color: #f8fafc;
                 border: 1px solid #e2e8f0;
-                border-radius: 5px;
-                padding: 8px;
-                font-family: Consolas;
+                border-radius: 8px;
+                padding: 10px;
+                font-family: "Cascadia Mono", Consolas, monospace;
                 font-size: 10pt;
-                color: #334155;
+                color: #1e293b;
+                selection-background-color: #bfdbfe;
+                selection-color: #0f172a;
             }
 
             QScrollArea {
@@ -218,21 +313,27 @@ class AndroidBuildPage(QWidget):
                 background: transparent;
             }
 
-            QCheckBox {
-                color: #64748b;
-                spacing: 6px;
-            }
-
-            QCheckBox::indicator {
-                width: 15px;
-                height: 15px;
-            }
-
             QSplitter {
                 background: transparent;
                 border: none;
             }
+
+            QSplitter::handle {
+                background-color: transparent;
+                width: 6px;
+            }
+
+            QSplitter::handle:hover {
+                background-color: #dbeafe;
+                border-radius: 3px;
+            }
         """)
+
+    def set_status_badge(self, text: str, state: str):
+        self.status_label.setText(text)
+        self.status_label.setProperty("state", state)
+        self.status_label.style().unpolish(self.status_label)
+        self.status_label.style().polish(self.status_label)
 
     # --------------------------------------------------
     # UI
@@ -249,10 +350,11 @@ class AndroidBuildPage(QWidget):
         config_card.setObjectName("card")
 
         config_layout = QHBoxLayout(config_card)
-        config_layout.setContentsMargins(12, 10, 12, 10)
+        config_layout.setContentsMargins(14, 10, 14, 10)
         config_layout.setSpacing(8)
 
         config_label = QLabel("配置文件")
+        config_label.setObjectName("sectionTitle")
         config_layout.addWidget(config_label)
 
         self.config_path_edit = QLineEdit(
@@ -307,16 +409,14 @@ class AndroidBuildPage(QWidget):
         project_card.setObjectName("card")
 
         project_layout = QVBoxLayout(project_card)
-        project_layout.setContentsMargins(12, 12, 12, 12)
+        project_layout.setContentsMargins(14, 12, 14, 12)
         project_layout.setSpacing(10)
 
         project_header = QHBoxLayout()
         project_header.setSpacing(6)
 
         project_title = QLabel("Android 项目")
-        project_title.setStyleSheet(
-            "font-weight: bold; font-size: 14px;"
-        )
+        project_title.setObjectName("sectionTitle")
         project_header.addWidget(project_title)
 
         project_header.addStretch()
@@ -341,16 +441,14 @@ class AndroidBuildPage(QWidget):
 
         self.variant_layout = QVBoxLayout(variant_card)
         self.variant_layout.setContentsMargins(
-            12, 12, 12, 12
+            14, 12, 14, 12
         )
-        self.variant_layout.setSpacing(9)
+        self.variant_layout.setSpacing(10)
 
         variant_header = QHBoxLayout()
 
         variant_title = QLabel("变体快速打包")
-        variant_title.setStyleSheet(
-            "font-weight: bold; font-size: 14px;"
-        )
+        variant_title.setObjectName("sectionTitle")
         variant_header.addWidget(variant_title)
 
         variant_header.addStretch()
@@ -378,16 +476,14 @@ class AndroidBuildPage(QWidget):
 
         self.quick_layout = QVBoxLayout(quick_card)
         self.quick_layout.setContentsMargins(
-            12, 12, 12, 12
+            14, 12, 14, 12
         )
-        self.quick_layout.setSpacing(9)
+        self.quick_layout.setSpacing(10)
 
         quick_header = QHBoxLayout()
 
         quick_title = QLabel("常用快捷指令")
-        quick_title.setStyleSheet(
-            "font-weight: bold; font-size: 14px;"
-        )
+        quick_title.setObjectName("sectionTitle")
         quick_header.addWidget(quick_title)
 
         quick_header.addStretch()
@@ -426,18 +522,16 @@ class AndroidBuildPage(QWidget):
 
         command_layout = QVBoxLayout(command_card)
         command_layout.setContentsMargins(
-            12, 12, 12, 12
+            14, 12, 14, 12
         )
         command_layout.setSpacing(10)
 
         command_title = QLabel("命令执行")
-        command_title.setStyleSheet(
-            "font-weight: bold; font-size: 14px;"
-        )
+        command_title.setObjectName("sectionTitle")
         command_layout.addWidget(command_title)
 
         command_input_layout = QHBoxLayout()
-        command_input_layout.setSpacing(7)
+        command_input_layout.setSpacing(8)
 
         # 选择命令按钮
         self.select_command_button = QPushButton("选择")
@@ -450,6 +544,7 @@ class AndroidBuildPage(QWidget):
         )
 
         self.command_edit = QLineEdit()
+        self.command_edit.setObjectName("commandInput")
         self.command_edit.setFixedHeight(36)
         self.command_edit.setPlaceholderText(
             "输入 PowerShell 命令，按回车执行..."
@@ -490,24 +585,22 @@ class AndroidBuildPage(QWidget):
 
         log_layout = QVBoxLayout(log_card)
         log_layout.setContentsMargins(
-            12, 12, 12, 12
+            14, 12, 14, 12
         )
-        log_layout.setSpacing(9)
+        log_layout.setSpacing(10)
 
         log_header = QHBoxLayout()
+        log_header.setSpacing(8)
 
         log_title = QLabel("实时日志")
-        log_title.setStyleSheet(
-            "font-weight: bold; font-size: 14px;"
-        )
+        log_title.setObjectName("sectionTitle")
         log_header.addWidget(log_title)
 
         log_header.addStretch()
 
         self.status_label = QLabel("等待执行")
-        self.status_label.setStyleSheet(
-            "font-size: 11px; color: #64748b;"
-        )
+        self.status_label.setObjectName("statusBadge")
+        self.status_label.setProperty("state", "idle")
         log_header.addWidget(self.status_label)
 
         self.clear_log_button = QPushButton("清空日志")
@@ -1030,21 +1123,20 @@ class AndroidBuildPage(QWidget):
             empty_label = QLabel(
                 "暂无构建变体，点击右上角添加。"
             )
-            empty_label.setStyleSheet(
-                "font-size: 11px; color: #94a3b8;"
-            )
+            empty_label.setObjectName("mutedHint")
             self.variant_list_layout.addWidget(
                 empty_label
             )
 
         for index, variant in enumerate(variants):
             row = QHBoxLayout()
-            row.setSpacing(5)
+            row.setSpacing(6)
 
             name = variant.get("name", "未命名任务")
             task = variant.get("task", "")
 
             build_button = QPushButton(name)
+            build_button.setObjectName("taskButton")
             build_button.setToolTip(task)
             build_button.setMinimumHeight(34)
 
@@ -1063,7 +1155,7 @@ class AndroidBuildPage(QWidget):
             )
 
             delete_button = QPushButton("删除")
-            delete_button.setObjectName("smallButton")
+            delete_button.setObjectName("dangerSmallButton")
             delete_button.clicked.connect(
                 lambda checked=False, i=index:
                 self.delete_variant(i)
@@ -1088,21 +1180,20 @@ class AndroidBuildPage(QWidget):
             empty_label = QLabel(
                 "暂无快捷指令，点击右上角添加。"
             )
-            empty_label.setStyleSheet(
-                "font-size: 11px; color: #94a3b8;"
-            )
+            empty_label.setObjectName("mutedHint")
             self.quick_list_layout.addWidget(
                 empty_label
             )
 
         for index, action in enumerate(quick_actions):
             row = QHBoxLayout()
-            row.setSpacing(5)
+            row.setSpacing(6)
 
             name = action.get("name", "快捷指令")
             command = action.get("cmd", "")
 
             run_button = QPushButton(name)
+            run_button.setObjectName("taskButton")
             run_button.setToolTip(command)
             run_button.setMinimumHeight(34)
 
@@ -1121,7 +1212,7 @@ class AndroidBuildPage(QWidget):
             )
 
             delete_button = QPushButton("删除")
-            delete_button.setObjectName("smallButton")
+            delete_button.setObjectName("dangerSmallButton")
             delete_button.clicked.connect(
                 lambda checked=False, i=index:
                 self.delete_quick_action(i)
@@ -1396,10 +1487,7 @@ class AndroidBuildPage(QWidget):
                     f"执行失败：APK 输出目录不存在或已被删除：{apk_directory}"
                 )
 
-                self.status_label.setText("执行失败")
-                self.status_label.setStyleSheet(
-                    "font-size: 11px; color: #dc2626;"
-                )
+                self.set_status_badge("执行失败", "error")
                 return
 
             self.append_log(
@@ -1412,10 +1500,7 @@ class AndroidBuildPage(QWidget):
 
             self.append_log("执行成功")
 
-            self.status_label.setText("执行成功")
-            self.status_label.setStyleSheet(
-                "font-size: 11px; color: #16a34a;"
-            )
+            self.set_status_badge("执行成功", "success")
 
             return
 
@@ -1460,10 +1545,7 @@ class AndroidBuildPage(QWidget):
 
         self.set_running_state(True)
 
-        self.status_label.setText("正在执行...")
-        self.status_label.setStyleSheet(
-            "font-size: 11px; color: #2563eb;"
-        )
+        self.set_status_badge("正在执行...", "running")
 
         self.append_log("")
         self.append_log("=" * 60)
@@ -1510,10 +1592,7 @@ class AndroidBuildPage(QWidget):
             self.append_log("")
             self.append_log("执行成功")
 
-            self.status_label.setText("执行成功")
-            self.status_label.setStyleSheet(
-                "font-size: 11px; color: #16a34a;"
-            )
+            self.set_status_badge("执行成功", "success")
 
             if self.current_variant is not None:
                 self.open_apk_directory(
@@ -1527,10 +1606,7 @@ class AndroidBuildPage(QWidget):
                 f"执行失败，退出代码：{exit_code}"
             )
 
-            self.status_label.setText("执行失败")
-            self.status_label.setStyleSheet(
-                "font-size: 11px; color: #dc2626;"
-            )
+            self.set_status_badge("执行失败", "error")
 
         self.current_variant = None
         self.set_running_state(False)
@@ -1542,10 +1618,7 @@ class AndroidBuildPage(QWidget):
                 "启动失败：无法启动 PowerShell，请检查系统环境。"
             )
 
-            self.status_label.setText("启动失败")
-            self.status_label.setStyleSheet(
-                "font-size: 11px; color: #dc2626;"
-            )
+            self.set_status_badge("启动失败", "error")
 
             self.current_variant = None
             self.set_running_state(False)
@@ -1617,10 +1690,7 @@ class AndroidBuildPage(QWidget):
 
         self.log_text.clear()
 
-        self.status_label.setText("等待执行")
-        self.status_label.setStyleSheet(
-            "font-size: 11px; color: #64748b;"
-        )
+        self.set_status_badge("等待执行", "idle")
 
     def closeEvent(self, event):
 
