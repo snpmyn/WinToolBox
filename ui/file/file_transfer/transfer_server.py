@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, quote, urlparse
 
 from PySide6.QtCore import QObject, Signal
 
-from ui.file.mobile_transfer_view import MOBILE_HTML
+from file.file_transfer.mobile_transfer_view import MOBILE_HTML
 
 TRANSFER_PORT = 8765
 BUFFER_SIZE = 1024 * 512
@@ -208,7 +208,7 @@ def safe_filename(filename: str) -> str:
     filename = os.path.basename(filename)
     filename = filename.replace("/", "_").replace("\\", "_")
 
-    invalid_chars = '<gt>:""|?*'
+    invalid_chars = '<>:"/\\|?*'
     for char in invalid_chars:
         filename = filename.replace(char, "_")
 

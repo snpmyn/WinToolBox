@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
     QFrame
 )
 
-from ui.file.file_transfer_page import FileTransferPage
+from file.file_transfer.file_transfer_page import FileTransferPage
 from ui.file.image_compress_page import ImageCompressPage
 from ui.file.image_info_page import ImageInfoPage
 

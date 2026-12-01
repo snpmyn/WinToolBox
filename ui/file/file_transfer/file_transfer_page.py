@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QApplication,
 )
 
-from ui.file.transfer_server import (
+from file.file_transfer.transfer_server import (
     TRANSFER_PORT,
     FileTransferServer,
     detect_wifi_connected,
@@ -28,7 +28,7 @@ from ui.file.transfer_server import (
     get_local_ip,
     has_reachable_lan_ip,
 )
-from ui.file.transfer_widgets import (
+from file.file_transfer.transfer_widgets import (
     GRID_ROW_HEIGHT,
     RoundedProgressBar,
     SharedFileCard,
