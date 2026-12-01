@@ -13,14 +13,14 @@ _BASE_DIRECTORY_SELECT = """
 
 
 def _open_connection(db_path):
-    """打开只读/查询数据库连接并配置行映射。"""
+    """打开只读 / 查询数据库连接并配置行映射"""
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     return conn
 
 
 def get_root_directory(db_path):
-    """获取根目录节点信息；若数据库不存在或无根节点则返回 None。"""
+    """获取根目录节点信息；若数据库不存在或无根节点则返回 None"""
     if not db_path:
         return None
 
@@ -35,7 +35,7 @@ def get_root_directory(db_path):
 
 
 def get_directory_children(db_path, parent_id):
-    """按占用空间降序获取指定目录的直接子目录列表。"""
+    """按占用空间降序获取指定目录的直接子目录列表"""
     if not db_path or parent_id is None:
         return []
 

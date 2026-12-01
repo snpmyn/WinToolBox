@@ -33,12 +33,12 @@ from PySide6.QtWidgets import (
 )
 
 from ui.components.down_arrow_label import DownArrowLabel
-from ..managers.disk_scan_manager import DiskScanManager
-from ..utils.disk_scan_store import (
+from ..manager.disk_scan_manager import DiskScanManager
+from ..kit.disk_scan_store_kit import (
     get_root_directory,
     get_directory_children
 )
-from ..utils.resource_utils import format_bytes
+from ..kit.resource_kit import format_bytes
 
 # ============================================================
 # 数据角色常量

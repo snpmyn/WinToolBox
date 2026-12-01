@@ -2,7 +2,7 @@ import os
 
 
 def format_bytes(size):
-    """将字节数转换为易读的容量文本。"""
+    """将字节数转换为易读的容量文本"""
     if size is None or isinstance(size, bool):
         return "--"
 
@@ -29,7 +29,7 @@ def format_bytes(size):
 
 
 def normalize_path(path):
-    """规范化文件路径（兼容 Windows 盘符根目录如 'C:'）。"""
+    """规范化文件路径 (兼容 Windows 盘符根目录如 'C:')"""
     if not path:
         return ""
 
