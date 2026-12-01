@@ -64,6 +64,8 @@ class AndroidBuildPage(QWidget):
 
         self.current_variant = None
         self.action_buttons = []
+        self.last_command_category = None
+        self.last_command_scroll_value = 0
 
         self.process_manager = ProcessManager(self)
         self.process = self.process_manager.process
@@ -638,9 +640,18 @@ class AndroidBuildPage(QWidget):
         if self.process.state() != QProcess.ProcessState.NotRunning:
             return
 
-        dialog = CommandPickerDialog(self)
+        dialog = CommandPickerDialog(
+            self,
+            initial_category=self.last_command_category,
+            initial_scroll_value=self.last_command_scroll_value,
+        )
 
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+
+        self.last_command_category = dialog.current_category
+        self.last_command_scroll_value = dialog.last_scroll_value
+
+        if not accepted:
             return
 
         command = dialog.selected_command

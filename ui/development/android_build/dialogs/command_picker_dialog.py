@@ -1,4 +1,4 @@
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
@@ -17,11 +17,29 @@ from ..constants import COMMANDS, CATEGORIES
 class CommandPickerDialog(QDialog):
     """ADB 常用命令选择卡片"""
 
-    def __init__(self, parent=None):
+    def __init__(
+            self,
+            parent=None,
+            initial_category=None,
+            initial_scroll_value=0,
+    ):
         super().__init__(parent)
 
+        valid_categories = [c for c in CATEGORIES if c != "全部命令"]
+        default_category = (
+            "设备信息"
+            if "设备信息" in valid_categories
+            else (valid_categories[0] if valid_categories else "")
+        )
+
         self.selected_command = ""
-        self.current_category = "设备信息"
+        self.current_category = (
+            initial_category
+            if initial_category in valid_categories
+            else default_category
+        )
+        self.last_scroll_value = max(0, int(initial_scroll_value or 0))
+        self._restored_initial_scroll = False
 
         self.setWindowTitle("选择常用命令")
         self.resize(820, 640)
@@ -125,8 +143,12 @@ class CommandPickerDialog(QDialog):
 
         category_layout.addStretch()
 
-        # 默认选中设备信息
-        self.category_buttons["设备信息"].setChecked(True)
+        # 选中上次或默认分类
+        if self.current_category in self.category_buttons:
+            self.category_buttons[self.current_category].setChecked(True)
+        elif "设备信息" in self.category_buttons:
+            self.current_category = "设备信息"
+            self.category_buttons["设备信息"].setChecked(True)
 
         category_scroll.setWidget(category_frame)
         main_layout.addWidget(category_scroll)
@@ -214,6 +236,34 @@ class CommandPickerDialog(QDialog):
         """)
 
         self.render_commands()
+
+    # --------------------------------------------------
+    # 恢复与记录滚动位置
+    # --------------------------------------------------
+
+    def _restore_scroll_value(self, value):
+        bar = self.scroll_area.verticalScrollBar()
+        bar.setValue(min(value, bar.maximum()))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._restored_initial_scroll and self.last_scroll_value > 0:
+            self._restored_initial_scroll = True
+            QTimer.singleShot(
+                0,
+                lambda v=self.last_scroll_value: self._restore_scroll_value(v)
+            )
+
+    def _capture_scroll_value(self):
+        self.last_scroll_value = self.scroll_area.verticalScrollBar().value()
+
+    def reject(self):
+        self._capture_scroll_value()
+        super().reject()
+
+    def closeEvent(self, event):
+        self._capture_scroll_value()
+        super().closeEvent(event)
 
     # --------------------------------------------------
     # 分类选择
@@ -392,5 +442,6 @@ class CommandPickerDialog(QDialog):
 
     def choose_command(self, command):
 
+        self._capture_scroll_value()
         self.selected_command = command
         self.accept()
