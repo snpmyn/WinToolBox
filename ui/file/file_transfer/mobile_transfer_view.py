@@ -1086,6 +1086,11 @@ function connectReceiver() {
         reconnectDelay = 800;
         startHeartbeat(ws, generation);
         setConnectionStatus("已连接电脑 · 等待接收文件", "connected");
+        receiveTasks.forEach(function(task) {
+            if (task && task.status === "success" && task.saved) {
+                notifyFileSaved(task);
+            }
+        });
     };
 
     ws.onmessage = function(event) {
@@ -1130,50 +1135,137 @@ function connectReceiver() {
 }
 
 
-function saveBlobToDevice(task) {
-    if (!task.chunks || task.chunks.length === 0 || task.saved) {
-        return;
+function isTaskBytesComplete(task) {
+    if (!task) return false;
+    if (task.size > 0 && task.receivedBytes >= task.size) {
+        return true;
     }
-    task.saved = true;
-    idbSaveTaskChunks(task);
-    const blob = new Blob(task.chunks, { type: "application/octet-stream" });
-    const objectUrl = URL.createObjectURL(blob);
-
-    const link = document.createElement("a");
-    link.href = objectUrl;
-    link.download = task.name || "received_file";
-    link.style.display = "none";
-
-    document.body.appendChild(link);
-    link.click();
-
-    setTimeout(function() {
-        link.remove();
-        URL.revokeObjectURL(objectUrl);
-        idbDeleteTaskChunks(task.downloadId);
-    }, 3000);
+    if (task.size === 0 && task.receivedBytes > 0) {
+        return true;
+    }
+    return false;
 }
 
 
-async function streamDownloadTask(task) {
+function notifyFileSaved(task) {
+    if (!task || task.notifiedSaved) {
+        return;
+    }
+    if (!websocket || websocket.readyState !== WebSocket.OPEN) {
+        return;
+    }
+    try {
+        websocket.send(JSON.stringify({
+            type: "file_saved",
+            id: task.id || "",
+            download_id: task.downloadId || ""
+        }));
+        task.notifiedSaved = true;
+    } catch (_) {}
+}
+
+
+function saveBlobToDevice(task) {
+    if (!task.chunks || task.chunks.length === 0) {
+        return;
+    }
+    const alreadySaved = Boolean(task.saved);
+    task.saved = true;
+    idbSaveTaskChunks(task);
+
+    if (!alreadySaved) {
+        const blob = new Blob(task.chunks, { type: "application/octet-stream" });
+        const objectUrl = URL.createObjectURL(blob);
+
+        const link = document.createElement("a");
+        link.href = objectUrl;
+        link.download = task.name || "received_file";
+        link.style.display = "none";
+
+        document.body.appendChild(link);
+        link.click();
+
+        setTimeout(function() {
+            link.remove();
+            URL.revokeObjectURL(objectUrl);
+            idbDeleteTaskChunks(task.downloadId);
+        }, 12000);
+    }
+
+    notifyFileSaved(task);
+}
+
+
+function markDownloadSuccess(task) {
+    const finalTotal = task.size > 0 ? task.size : task.receivedBytes;
+    updateReceiveProgress(task, finalTotal, finalTotal);
+    updateReceiveStatus(task, "success", "下载完成");
+    saveBlobToDevice(task);
+}
+
+
+function abortExistingStream(task, markManualRetry = false) {
+    if (!task) return;
+    if (markManualRetry) {
+        task.streamEpoch = (task.streamEpoch || 0) + 1;
+    }
+    if (task.abortController) {
+        try {
+            task.abortController.abort();
+        } catch (_) {}
+        task.abortController = null;
+    }
+    if (markManualRetry) {
+        task.downloading = false;
+    }
+}
+
+
+function buildDownloadUrlWithEpoch(baseUrl, epoch) {
+    if (!baseUrl) return "";
+    const sep = baseUrl.indexOf("?") >= 0 ? "&" : "?";
+    return baseUrl + sep + "stream_epoch=" + encodeURIComponent(String(epoch || 0));
+}
+
+
+async function streamDownloadTask(task, forceRestart = false) {
     if (!task.downloadUrl || serverStopped || IS_WECHAT) {
         return;
     }
-    if (task.status === "success" || task.downloading) {
+    if (task.status === "success") {
         return;
     }
+    if (task.downloading && !forceRestart) {
+        return;
+    }
+    if (forceRestart) {
+        abortExistingStream(task, true);
+    }
 
+    const epoch = (task.streamEpoch || 0) + 1;
+    task.streamEpoch = epoch;
     task.downloading = true;
-    task.abortController = new AbortController();
+    task.pausedForBackground = false;
+
+    const isCurrentEpoch = function() {
+        return !serverStopped && task.streamEpoch === epoch && task.status !== "success";
+    };
+
     updateReceiveStatus(task, "sending", task.receivedBytes > 0 ? "正在续传..." : "正在下载");
 
+    let transientRetries = 0;
+    const maxTransientRetries = 3;
+
     try {
-        while (!serverStopped && task.status !== "success") {
+        while (isCurrentEpoch()) {
             if (document.hidden) {
                 task.pausedForBackground = true;
                 updateReceiveStatus(task, "interrupted", "切到后台暂停，切回后自动续传");
                 break;
             }
+
+            const controller = new AbortController();
+            task.abortController = controller;
 
             const headers = {};
             const startByte = task.receivedBytes || 0;
@@ -1181,31 +1273,47 @@ async function streamDownloadTask(task) {
                 headers["Range"] = "bytes=" + startByte + "-" + (task.size - 1);
             }
 
-            const resp = await fetch(task.downloadUrl, {
+            const reqUrl = buildDownloadUrlWithEpoch(task.downloadUrl, epoch);
+            const resp = await fetch(reqUrl, {
                 method: "GET",
                 headers: headers,
                 cache: "no-store",
-                signal: task.abortController.signal
+                signal: controller.signal
             });
 
+            if (!isCurrentEpoch()) {
+                break;
+            }
+
             if (resp.status === 410) {
-                if (task.receivedBytes >= task.size && task.size > 0) {
-                    updateReceiveProgress(task, task.size, task.size);
-                    updateReceiveStatus(task, "success", "下载完成");
-                    saveBlobToDevice(task);
+                if (isTaskBytesComplete(task)) {
+                    markDownloadSuccess(task);
                 } else {
                     updateReceiveStatus(task, "failed", "任务已完成，请重新从电脑发起");
                 }
                 break;
             }
 
+            if (resp.status === 409) {
+                transientRetries += 1;
+                if (transientRetries <= maxTransientRetries) {
+                    updateReceiveStatus(task, "sending", "正在释放旧连接，准备续传...");
+                    await new Promise(r => setTimeout(r, 350 * transientRetries));
+                    continue;
+                }
+                throw new Error("HTTP 409");
+            }
+
             if (!resp.ok && resp.status !== 206) {
                 throw new Error("HTTP " + resp.status);
             }
 
+            transientRetries = 0;
+
             if (resp.status === 200 && startByte > 0) {
                 task.chunks = [];
                 task.receivedBytes = 0;
+                task.current = 0;
             }
 
             const contentLength = Number(resp.headers.get("Content-Length") || 0);
@@ -1216,6 +1324,9 @@ async function streamDownloadTask(task) {
             let lastPersistAt = performance.now();
             if (!resp.body || !resp.body.getReader) {
                 const buf = await resp.arrayBuffer();
+                if (!isCurrentEpoch()) {
+                    break;
+                }
                 const bytes = new Uint8Array(buf);
                 if (bytes.byteLength > 0) {
                     task.chunks.push(bytes);
@@ -1225,51 +1336,54 @@ async function streamDownloadTask(task) {
                 }
             } else {
                 const reader = resp.body.getReader();
-                while (true) {
-                    if (serverStopped) {
-                        throw new Error("电脑端已停止服务");
-                    }
-                    if (document.hidden) {
-                        task.pausedForBackground = true;
-                        try { reader.cancel(); } catch (_) {}
-                        await idbSaveTaskChunks(task);
-                        updateReceiveStatus(task, "interrupted", "切到后台暂停，切回后自动续传");
-                        break;
-                    }
-                    const { done, value } = await reader.read();
-                    if (done) {
-                        await idbSaveTaskChunks(task);
-                        break;
-                    }
-                    if (value && value.byteLength > 0) {
-                        const copy = new Uint8Array(value);
-                        task.chunks.push(copy);
-                        task.receivedBytes += copy.byteLength;
-                        updateReceiveProgress(task, task.receivedBytes, task.size || task.receivedBytes);
-                        const nowMs = performance.now();
-                        if (nowMs - lastPersistAt >= 350) {
-                            lastPersistAt = nowMs;
-                            idbSaveTaskChunks(task);
+                try {
+                    while (true) {
+                        if (serverStopped) {
+                            throw new Error("电脑端已停止服务");
+                        }
+                        if (!isCurrentEpoch()) {
+                            try { await reader.cancel(); } catch (_) {}
+                            break;
+                        }
+                        if (document.hidden) {
+                            task.pausedForBackground = true;
+                            try { await reader.cancel(); } catch (_) {}
+                            await idbSaveTaskChunks(task);
+                            updateReceiveStatus(task, "interrupted", "切到后台暂停，切回后自动续传");
+                            break;
+                        }
+                        const { done, value } = await reader.read();
+                        if (done) {
+                            await idbSaveTaskChunks(task);
+                            break;
+                        }
+                        if (!isCurrentEpoch()) {
+                            try { await reader.cancel(); } catch (_) {}
+                            break;
+                        }
+                        if (value && value.byteLength > 0) {
+                            const copy = new Uint8Array(value);
+                            task.chunks.push(copy);
+                            task.receivedBytes += copy.byteLength;
+                            updateReceiveProgress(task, task.receivedBytes, task.size || task.receivedBytes);
+                            const nowMs = performance.now();
+                            if (nowMs - lastPersistAt >= 350) {
+                                lastPersistAt = nowMs;
+                                idbSaveTaskChunks(task);
+                            }
                         }
                     }
+                } finally {
+                    try { reader.releaseLock(); } catch (_) {}
                 }
             }
 
-            if (document.hidden) {
+            if (!isCurrentEpoch() || document.hidden) {
                 break;
             }
 
-            if (task.size > 0 && task.receivedBytes >= task.size) {
-                updateReceiveProgress(task, task.size, task.size);
-                updateReceiveStatus(task, "success", "下载完成");
-                saveBlobToDevice(task);
-                break;
-            }
-
-            if (task.size === 0 && task.receivedBytes > 0) {
-                updateReceiveProgress(task, task.receivedBytes, task.receivedBytes);
-                updateReceiveStatus(task, "success", "下载完成");
-                saveBlobToDevice(task);
+            if (isTaskBytesComplete(task)) {
+                markDownloadSuccess(task);
                 break;
             }
 
@@ -1279,7 +1393,14 @@ async function streamDownloadTask(task) {
         if (task.chunks && task.chunks.length > 0 && task.status !== "success") {
             idbSaveTaskChunks(task);
         }
-        if (serverStopped) {
+
+        if (task.streamEpoch !== epoch) {
+            return;
+        }
+
+        if (!document.hidden && !serverStopped && isTaskBytesComplete(task)) {
+            markDownloadSuccess(task);
+        } else if (serverStopped) {
             updateReceiveStatus(task, "failed", "电脑端已停止服务");
         } else if (document.hidden) {
             task.pausedForBackground = true;
@@ -1288,8 +1409,10 @@ async function streamDownloadTask(task) {
             updateReceiveStatus(task, "interrupted", "连接已断开，可点击继续下载");
         }
     } finally {
-        task.downloading = false;
-        task.abortController = null;
+        if (task.streamEpoch === epoch) {
+            task.downloading = false;
+            task.abortController = null;
+        }
     }
 }
 
@@ -1297,9 +1420,9 @@ async function streamDownloadTask(task) {
 document.addEventListener("visibilitychange", function() {
     if (document.hidden) {
         receiveTasks.forEach(function(task) {
-            if (task.downloading && task.abortController) {
+            if (task.status !== "success") {
                 task.pausedForBackground = true;
-                try { task.abortController.abort(); } catch (_) {}
+                abortExistingStream(task, true);
             }
         });
         return;
@@ -1317,14 +1440,17 @@ document.addEventListener("visibilitychange", function() {
         }
 
         receiveTasks.forEach(function(task) {
+            if (task.status === "success" && task.saved) {
+                notifyFileSaved(task);
+                return;
+            }
             if (
-                !task.downloading &&
                 task.status !== "success" &&
                 task.status !== "failed" &&
                 task.downloadUrl
             ) {
                 task.pausedForBackground = false;
-                streamDownloadTask(task);
+                streamDownloadTask(task, true);
             }
         });
     }
@@ -1334,14 +1460,22 @@ window.addEventListener("online", function() {
     if (!serverStopped && !IS_WECHAT) {
         reconnectDelay = 800;
         scheduleReconnect(true);
+        receiveTasks.forEach(function(task) {
+            if (
+                !document.hidden &&
+                task.status !== "success" &&
+                task.status !== "failed" &&
+                task.downloadUrl
+            ) {
+                streamDownloadTask(task, true);
+            }
+        });
     }
 });
 
 window.addEventListener("pagehide", function() {
     receiveTasks.forEach(function(task) {
-        if (task.abortController) {
-            try { task.abortController.abort(); } catch (_) {}
-        }
+        abortExistingStream(task, true);
         if (task.chunks && task.chunks.length > 0 && task.status !== "success") {
             idbSaveTaskChunks(task);
         }
@@ -1438,7 +1572,9 @@ function createReceiveTask(message) {
         receivedBytes: 0,
         chunks: [],
         saved: false,
+        notifiedSaved: false,
         downloading: false,
+        streamEpoch: 0,
         pausedForBackground: false,
         abortController: null,
         status: "waiting",
@@ -1454,9 +1590,9 @@ function createReceiveTask(message) {
     name.textContent = formatMiddleEllipsis(rawName, getAvailWidthPx(name, 92), "", 14);
 
     manualBtn.addEventListener("click", function() {
-        if (!serverStopped && !IS_WECHAT && task.downloadUrl && !task.downloading) {
+        if (!serverStopped && !IS_WECHAT && task.downloadUrl && task.status !== "success") {
             task.pausedForBackground = false;
-            streamDownloadTask(task);
+            streamDownloadTask(task, true);
         }
     });
 
@@ -1473,9 +1609,10 @@ function createReceiveTask(message) {
                 task.size = total;
             }
             updateReceiveProgress(task, task.receivedBytes, task.size);
-            if (restored.saved && task.size > 0 && task.receivedBytes >= task.size) {
+            if (restored.saved && isTaskBytesComplete(task)) {
                 task.saved = true;
                 updateReceiveStatus(task, "success", "下载完成");
+                notifyFileSaved(task);
             } else {
                 updateReceiveStatus(task, "sending", "已恢复进度，正在续传...");
             }
@@ -1522,6 +1659,8 @@ function updateReceiveStatus(task, status, message) {
 
     task.statusElement.textContent = text;
 
+    const canRetry = !serverStopped && !IS_WECHAT && Boolean(task.downloadUrl) && status !== "success";
+
     if (status === "success") {
         task.statusElement.style.color = "#15803d";
         task.progressElement.style.background = "#16a34a";
@@ -1529,13 +1668,11 @@ function updateReceiveStatus(task, status, message) {
     } else if (status === "failed") {
         task.statusElement.style.color = "#b91c1c";
         task.progressElement.style.background = "#dc2626";
-        task.manualLinkElement.style.display =
-            (!serverStopped && !IS_WECHAT && task.downloadUrl) ? "inline-block" : "none";
+        task.manualLinkElement.style.display = canRetry ? "inline-block" : "none";
     } else if (status === "interrupted") {
         task.statusElement.style.color = "#b45309";
         task.progressElement.style.background = "#d97706";
-        task.manualLinkElement.style.display =
-            (!serverStopped && !IS_WECHAT && task.downloadUrl) ? "inline-block" : "none";
+        task.manualLinkElement.style.display = canRetry ? "inline-block" : "none";
     } else {
         task.statusElement.style.color = "#475569";
         task.progressElement.style.background = "#2563eb";
@@ -1559,14 +1696,18 @@ async function startAutomaticDownload(message) {
     }
 
     task.downloadUrl = message.download_url || task.downloadUrl;
-    if (task.status === "success" || task.downloading) {
+    if (task.status === "success") {
+        notifyFileSaved(task);
+        return;
+    }
+    if (task.downloading) {
         return;
     }
 
     if (!task.receivedBytes) {
         updateReceiveStatus(task, "waiting");
     }
-    streamDownloadTask(task);
+    streamDownloadTask(task, false);
 }
 
 
@@ -1587,14 +1728,13 @@ async function handleTaskSnapshot(message) {
     }
 
     if (message.status === "success") {
-        if (task.receivedBytes > 0 && task.chunks && task.chunks.length > 0 && !task.saved) {
+        if (task.receivedBytes > 0 && task.chunks && task.chunks.length > 0) {
             updateReceiveProgress(task, task.receivedBytes, task.size || task.receivedBytes);
             saveBlobToDevice(task);
         } else {
             updateReceiveProgress(task, total, total);
         }
-        updateReceiveStatus(task, "success");
-        idbDeleteTaskChunks(task.downloadId);
+        updateReceiveStatus(task, "success", "下载完成");
         return;
     }
 
@@ -1608,8 +1748,13 @@ async function handleTaskSnapshot(message) {
         updateReceiveProgress(task, task.receivedBytes, task.size);
     }
 
+    if (isTaskBytesComplete(task)) {
+        markDownloadSuccess(task);
+        return;
+    }
+
     if (task.status !== "success" && !task.downloading && task.downloadUrl) {
-        streamDownloadTask(task);
+        streamDownloadTask(task, false);
     }
 }
 
@@ -1626,11 +1771,11 @@ function handleServerMessage(message) {
         stopHeartbeat();
 
         receiveTasks.forEach(function(task) {
-            if (task.abortController) {
-                try { task.abortController.abort(); } catch (_) {}
-            }
+            abortExistingStream(task, true);
             if (task.status !== "success") {
                 updateReceiveStatus(task, "failed", "电脑端已停止服务");
+            } else if (task.manualLinkElement) {
+                task.manualLinkElement.style.display = "none";
             }
         });
 
@@ -1673,18 +1818,24 @@ function handleServerMessage(message) {
 
     if (message.type === "file_end") {
         const task = receiveTasks.get(message.download_id);
-        if (task && task.size > 0 && task.receivedBytes >= task.size && task.status !== "success") {
-            updateReceiveProgress(task, task.size, task.size);
-            updateReceiveStatus(task, "success", "下载完成");
-            saveBlobToDevice(task);
+        if (task && task.status !== "success" && isTaskBytesComplete(task)) {
+            markDownloadSuccess(task);
         }
         return;
     }
 
     if (message.type === "file_error") {
         const task = receiveTasks.get(message.download_id);
-        if (task && task.status !== "success" && !task.downloading) {
-            updateReceiveStatus(task, "interrupted", message.message || "连接已断开，切回后自动续传");
+        if (task && task.status !== "success") {
+            const msgEpoch = Number(message.stream_epoch || 0);
+            if (msgEpoch > 0 && task.streamEpoch > 0 && msgEpoch < task.streamEpoch) {
+                return;
+            }
+            if (isTaskBytesComplete(task)) {
+                markDownloadSuccess(task);
+            } else if (!task.downloading) {
+                updateReceiveStatus(task, "interrupted", message.message || "连接已断开，切回后自动续传");
+            }
         }
         return;
     }

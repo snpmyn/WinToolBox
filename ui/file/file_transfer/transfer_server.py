@@ -27,6 +27,8 @@ MAX_FILE_SIZE = 10 * 1024 * 1024 * 1024
 DOWNLOAD_START_TIMEOUT = 30
 DOWNLOAD_TIMEOUT = 3600
 INTERRUPTED_GRACE_SECONDS = 300.0
+COMPLETED_TASK_RETENTION_SECONDS = 300.0
+SAVE_ACK_WAIT_SECONDS = 1.5
 PROGRESS_NOTIFY_INTERVAL = 0.12
 
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$", re.IGNORECASE)
@@ -42,7 +44,12 @@ class DownloadTask(TypedDict):
     download_url: str
     started_event: threading.Event
     event: threading.Event
+    saved_event: threading.Event
+    saved_on_mobile: bool
+    finished_at: float | None
     stream_lock: threading.Lock
+    stream_epoch: int
+    active_cancel_event: threading.Event | None
     active_stream: bool
     last_active_at: float
     success: bool
@@ -338,6 +345,22 @@ class FileTransferServer:
         with self.lock:
             self.save_directory = Path(directory)
 
+    def _prune_finished_downloads_locked(self, now: float, *, force_finished: bool = False) -> None:
+        expired_ids: list[str] = []
+        for did, task in self.active_downloads.items():
+            finished_at = task.get("finished_at")
+            if finished_at is None:
+                continue
+            if force_finished or (now - finished_at) >= COMPLETED_TASK_RETENTION_SECONDS:
+                expired_ids.append(did)
+        for did in expired_ids:
+            self.active_downloads.pop(did, None)
+
+    @staticmethod
+    def _mark_task_finished_locked(task: DownloadTask, now: float) -> None:
+        if task.get("finished_at") is None:
+            task["finished_at"] = now
+
     def start(self) -> None:
         self.stop_event.clear()
         handler = self.create_handler()
@@ -381,7 +404,9 @@ class FileTransferServer:
             return False
 
     def send_download_snapshot(self, client: WebSocketClient) -> None:
+        now = time.monotonic()
         with self.download_lock:
+            self._prune_finished_downloads_locked(now)
             snapshots = [
                 {
                     "id": task["file_id"],
@@ -470,7 +495,12 @@ class FileTransferServer:
                 if parsed.path.startswith("/receive/"):
                     file_id = parsed.path.split("/")[-1]
                     download_id = query.get("download_id", [""])[0]
-                    self.download_to_mobile(file_id, download_id)
+                    req_epoch_raw = query.get("stream_epoch", ["0"])[0]
+                    try:
+                        req_epoch = int(req_epoch_raw)
+                    except ValueError:
+                        req_epoch = 0
+                    self.download_to_mobile(file_id, download_id, req_epoch)
                     return
 
                 self.send_error(404)
@@ -545,7 +575,7 @@ class FileTransferServer:
                 finally:
                     self.close_connection = True
 
-            def download_to_mobile(self, file_id: str, download_id: str) -> None:
+            def download_to_mobile(self, file_id: str, download_id: str, req_epoch: int = 0) -> None:
                 if transfer_server.stop_event.is_set():
                     self.send_error(503, "Service Unavailable")
                     self.close_connection = True
@@ -557,6 +587,7 @@ class FileTransferServer:
                     return
 
                 with transfer_server.download_lock:
+                    transfer_server._prune_finished_downloads_locked(time.monotonic())
                     task = transfer_server.active_downloads.get(download_id)
 
                 if task is None or task["file_id"] != file_id:
@@ -570,6 +601,7 @@ class FileTransferServer:
                         task["success"] = False
                         task["status"] = "failed"
                         task["message"] = "文件不存在"
+                        transfer_server._mark_task_finished_locked(task, time.monotonic())
                     task["event"].set()
                     self.send_error(404, "File Not Found")
                     self.close_connection = True
@@ -582,6 +614,7 @@ class FileTransferServer:
                         task["success"] = False
                         task["status"] = "failed"
                         task["message"] = str(e)
+                        transfer_server._mark_task_finished_locked(task, time.monotonic())
                     task["event"].set()
                     self.send_error(404, "File Unreadable")
                     self.close_connection = True
@@ -593,11 +626,33 @@ class FileTransferServer:
                     self.close_connection = True
                     return
 
-                if not task["stream_lock"].acquire(timeout=4.0):
+                with transfer_server.download_lock:
+                    if task["event"].is_set() and task["success"]:
+                        self.send_error(410, "Already Completed")
+                        self.close_connection = True
+                        return
+                    prev_cancel = task.get("active_cancel_event")
+                    if prev_cancel is not None:
+                        prev_cancel.set()
+                    try:
+                        self.connection.settimeout(2.0)
+                    except OSError:
+                        pass
+
+                lock_acquired = False
+                for _attempt in range(3):
+                    if transfer_server.stop_event.is_set():
+                        break
+                    if task["stream_lock"].acquire(timeout=1.5):
+                        lock_acquired = True
+                        break
+
+                if not lock_acquired:
                     self.send_error(409, "Download Stream Busy")
                     self.close_connection = True
                     return
 
+                my_cancel_event = threading.Event()
                 start_offset, end_offset = parsed_range if parsed_range else (0, max(0, file_size - 1))
                 bytes_to_send = (end_offset - start_offset + 1) if file_size > 0 else 0
                 is_partial = parsed_range is not None
@@ -608,6 +663,9 @@ class FileTransferServer:
                         self.send_error(410, "Already Completed")
                         self.close_connection = True
                         return
+                    my_epoch = req_epoch if req_epoch > 0 else (task.get("stream_epoch", 0) + 1)
+                    task["stream_epoch"] = max(my_epoch, task.get("stream_epoch", 0))
+                    task["active_cancel_event"] = my_cancel_event
                     task["active_stream"] = True
                     task["last_active_at"] = time.monotonic()
                     task["status"] = "sending"
@@ -626,7 +684,8 @@ class FileTransferServer:
                 transfer_server.send_mobile_message({
                     "type": "download_started",
                     "id": file_id,
-                    "download_id": download_id
+                    "download_id": download_id,
+                    "stream_epoch": my_epoch,
                 })
 
                 task["started_event"].set()
@@ -656,6 +715,8 @@ class FileTransferServer:
                         while remaining > 0:
                             if transfer_server.stop_event.is_set():
                                 raise ConnectionError("服务已停止")
+                            if my_cancel_event.is_set():
+                                raise ConnectionError("已被新续传连接接管")
 
                             data = file.read(min(BUFFER_SIZE, remaining))
                             if not data:
@@ -673,6 +734,8 @@ class FileTransferServer:
 
                                 if transfer_server.stop_event.is_set():
                                     raise ConnectionError("服务已停止")
+                                if my_cancel_event.is_set():
+                                    raise ConnectionError("已被新续传连接接管")
 
                                 with transfer_server.download_lock:
                                     reported = max(task.get("current", 0), received)
@@ -691,6 +754,7 @@ class FileTransferServer:
                                     "type": "file_progress",
                                     "id": file_id,
                                     "download_id": download_id,
+                                    "stream_epoch": my_epoch,
                                     "current": reported,
                                     "total": file_size
                                 })
@@ -701,14 +765,18 @@ class FileTransferServer:
 
                 except (OSError, ConnectionError) as e:
                     if getattr(e, "winerror", None) == 10054:
-                        message = "切屏导致连接重置，切回后自动续传"
+                        message = "连接被重置，恢复后可自动续传"
                     else:
                         message = str(e) or "连接中断"
 
                 finally:
+                    now_done = time.monotonic()
+                    superseded = my_cancel_event.is_set()
                     with transfer_server.download_lock:
+                        if task.get("active_cancel_event") is my_cancel_event:
+                            task["active_cancel_event"] = None
                         task["active_stream"] = False
-                        task["last_active_at"] = time.monotonic()
+                        task["last_active_at"] = now_done
                         final_current = max(task.get("current", 0), received)
                         task["current"] = file_size if success else final_current
                         task["total"] = file_size
@@ -716,8 +784,9 @@ class FileTransferServer:
                             task["success"] = True
                             task["message"] = message
                             task["status"] = "success"
+                            transfer_server._mark_task_finished_locked(task, now_done)
                             task["event"].set()
-                        elif not task["event"].is_set():
+                        elif not task["event"].is_set() and not superseded:
                             task["success"] = False
                             task["message"] = message
                             task["status"] = "interrupted"
@@ -725,11 +794,12 @@ class FileTransferServer:
                     task["stream_lock"].release()
                     self.close_connection = True
 
-                    if not success and not transfer_server.stop_event.is_set():
+                    if not success and not superseded and not transfer_server.stop_event.is_set():
                         transfer_server.send_mobile_message({
                             "type": "file_error",
                             "id": file_id,
                             "download_id": download_id,
+                            "stream_epoch": my_epoch,
                             "current": max(task.get("current", 0), received),
                             "total": file_size,
                             "message": message
@@ -845,6 +915,17 @@ class FileTransferServer:
                         client.send_text({"type": "pong"})
                     except (OSError, ConnectionError):
                         pass
+                    return
+
+                if msg_type == "file_saved":
+                    download_id = str(message.get("download_id") or "")
+                    if not download_id:
+                        return
+                    with transfer_server.download_lock:
+                        task = transfer_server.active_downloads.get(download_id)
+                        if task is not None:
+                            task["saved_on_mobile"] = True
+                            task["saved_event"].set()
                     return
 
             @staticmethod
@@ -1040,6 +1121,8 @@ class FileTransferServer:
                 files = list(self.shared_files.items())
             if not files:
                 return False, "请先添加要发送的文件"
+            with self.download_lock:
+                self._prune_finished_downloads_locked(time.monotonic(), force_finished=True)
             self.transfer_running = True
 
         try:
@@ -1083,7 +1166,7 @@ class FileTransferServer:
                         f"&download_id={download_id}"
                     )
 
-                    task: DownloadTask = {
+                    current_task: DownloadTask = {
                         "file_id": file_id,
                         "file_path": file_path,
                         "name": file_path.name,
@@ -1093,7 +1176,12 @@ class FileTransferServer:
                         "download_url": download_url,
                         "started_event": threading.Event(),
                         "event": threading.Event(),
+                        "saved_event": threading.Event(),
+                        "saved_on_mobile": False,
+                        "finished_at": None,
                         "stream_lock": threading.Lock(),
+                        "stream_epoch": 0,
+                        "active_cancel_event": None,
                         "active_stream": False,
                         "last_active_at": time.monotonic(),
                         "success": False,
@@ -1101,7 +1189,8 @@ class FileTransferServer:
                     }
 
                     with self.download_lock:
-                        self.active_downloads[download_id] = task
+                        self._prune_finished_downloads_locked(time.monotonic())
+                        self.active_downloads[download_id] = current_task
 
                     self.signals.send_progress.emit(file_id, 0, file_size)
 
@@ -1117,14 +1206,14 @@ class FileTransferServer:
                     if not sent and self.stop_event.is_set():
                         raise RuntimeError("服务已停止")
 
-                    started = task["started_event"].wait(timeout=DOWNLOAD_START_TIMEOUT)
+                    started = current_task["started_event"].wait(timeout=DOWNLOAD_START_TIMEOUT)
                     if self.stop_event.is_set():
                         raise RuntimeError("服务已停止")
 
                     if not started:
-                        if task["event"].is_set():
+                        if current_task["event"].is_set():
                             with self.download_lock:
-                                task_msg = task["message"]
+                                task_msg = current_task["message"]
                             raise RuntimeError(task_msg)
                         raise TimeoutError(
                             "手机未建立下载连接，请检查手机浏览器下载权限或拦截设置"
@@ -1135,18 +1224,20 @@ class FileTransferServer:
                     while time.monotonic() < deadline:
                         if self.stop_event.is_set():
                             raise RuntimeError("服务已停止")
-                        if task["event"].wait(timeout=1.0):
+                        if current_task["event"].wait(timeout=1.0):
                             completed = True
                             break
                         with self.download_lock:
                             if (
-                                    task.get("status") == "interrupted"
-                                    and not task.get("active_stream", False)
-                                    and (time.monotonic() - task.get("last_active_at", 0.0)) > INTERRUPTED_GRACE_SECONDS
+                                    current_task.get("status") == "interrupted"
+                                    and not current_task.get("active_stream", False)
+                                    and (time.monotonic() - current_task.get("last_active_at",
+                                                                             0.0)) > INTERRUPTED_GRACE_SECONDS
                             ):
-                                task["status"] = "failed"
-                                task["success"] = False
-                                task["event"].set()
+                                current_task["status"] = "failed"
+                                current_task["success"] = False
+                                self._mark_task_finished_locked(current_task, time.monotonic())
+                                current_task["event"].set()
                                 completed = True
                                 break
 
@@ -1154,8 +1245,8 @@ class FileTransferServer:
                         raise TimeoutError("文件传输超时")
 
                     with self.download_lock:
-                        task_success = task["success"]
-                        task_msg = task["message"]
+                        task_success = current_task["success"]
+                        task_msg = current_task["message"]
                     if not task_success:
                         raise RuntimeError(task_msg)
 
@@ -1166,6 +1257,9 @@ class FileTransferServer:
                         "current": file_size,
                         "total": file_size
                     })
+
+                    if self.has_mobile_client() and not current_task["saved_event"].is_set():
+                        current_task["saved_event"].wait(timeout=SAVE_ACK_WAIT_SECONDS)
 
                     self.signals.send_finished.emit(file_id, True, "发送完成")
                     success_count += 1
@@ -1188,7 +1282,10 @@ class FileTransferServer:
 
                 finally:
                     with self.download_lock:
-                        self.active_downloads.pop(download_id, None)
+                        cur_task = self.active_downloads.get(download_id)
+                        if cur_task is not None:
+                            self._mark_task_finished_locked(cur_task, time.monotonic())
+                        self._prune_finished_downloads_locked(time.monotonic())
 
             if not self.stop_event.is_set():
                 self.send_mobile_message({
@@ -1228,17 +1325,24 @@ class FileTransferServer:
                 pass
             client.close()
 
+        now = time.monotonic()
         with self.download_lock:
             tasks = list(self.active_downloads.values())
-
-        with self.download_lock:
             for task in tasks:
-                task["success"] = False
-                task["message"] = "电脑端已停止服务"
-                task["status"] = "failed"
+                cancel_ev = task.get("active_cancel_event")
+                if cancel_ev is not None:
+                    cancel_ev.set()
+                if task.get("status") != "success":
+                    task["success"] = False
+                    task["message"] = "电脑端已停止服务"
+                    task["status"] = "failed"
+                self._mark_task_finished_locked(task, now)
+            self.active_downloads.clear()
+
         for task in tasks:
             task["event"].set()
             task["started_event"].set()
+            task["saved_event"].set()
 
         server = self.http_server
         self.http_server = None
